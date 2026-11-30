@@ -118,6 +118,11 @@ const ERROR_EVIDENCE_TOO_LARGE := "EVIDENCE_TOO_LARGE"
 ## stays open until the window ends: upload the correct bytes again.
 const ERROR_EVIDENCE_HASH_MISMATCH := "EVIDENCE_HASH_MISMATCH"
 
+## Server error codes of scoring periods (TASK-1168)
+## 409 on submit: the standings of the run's period are already final. The
+## run is over (cleared); a retry cannot succeed.
+const ERROR_PERIOD_CLOSED := "PERIOD_CLOSED"
+
 ## Server error codes of the run start context (TASK-911), the run is not started
 ## 400: `context.initialState` is not standard base64 (final)
 const ERROR_INITIAL_STATE_INVALID_ENCODING := "INITIAL_STATE_INVALID_ENCODING"
@@ -706,6 +711,8 @@ func _isFinalRejection(response: HorizonNetworkResponse) -> bool:
 		return response.serverCode != ERROR_LEADERBOARD_MISMATCH
 	if response.statusCode == 403:
 		return response.serverCode == ERROR_SCORE_LIMIT_REACHED
+	if response.statusCode == 409:
+		return response.serverCode == ERROR_PERIOD_CLOSED
 	return false
 
 

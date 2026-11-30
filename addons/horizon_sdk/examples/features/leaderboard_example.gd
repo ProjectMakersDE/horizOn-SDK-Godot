@@ -7,7 +7,9 @@
 ## Start path: attach this script to a Node and run the scene, or
 ## run it via the shared examples runner (features_runner.tscn).
 ## Expected output: a "Score submitted" line, a short top list, and
-## the player's rank, or a clear error line on failure.
+## the player's rank, or a clear error line on failure. Boards with a
+## scoring period also print last period's top 3 and claim an
+## available rank reward (TASK-1168).
 ## ============================================================
 extends Node
 
@@ -50,3 +52,25 @@ func _ready() -> void:
 		print("Your rank: #%d with score %d" % [rank.position, rank.score])
 	else:
 		print("Rank not available yet.")
+
+	# Scoring periods and rank rewards (TASK-1168): boards with a weekly or
+	# monthly period carry `period` in listBoards() ({} without a schedule).
+	for board in await horizon.leaderboard.listBoards():
+		var period: Dictionary = board.get("period", {})
+		if period.is_empty():
+			continue
+		var board_key: String = board.get("key", "")
+		print("Board %s: %s period, current ends %s" % [board_key, period.type, period.current.get("end")])
+		var last_week: Array[HorizonLeaderboardEntry] = await horizon.leaderboard.getTop(3, false, board_key, HorizonLeaderboard.PERIOD_PREVIOUS)
+		if last_week.is_empty() and horizon.leaderboard.getLastErrorCode() == HorizonLeaderboard.ERROR_NO_PREVIOUS_PERIOD:
+			print("  No previous period yet.")
+		for entry in last_week:
+			print("  last period #%d  %s  %d" % [entry.position, entry.username, entry.score])
+		# The server decides rank and amounts; the client only asks and claims.
+		var reward: Dictionary = await horizon.leaderboard.getReward(board_key)
+		if reward.success and reward.data.status == HorizonLeaderboard.REWARD_AVAILABLE:
+			var claim: Dictionary = await horizon.leaderboard.claimReward(board_key)
+			if claim.success:
+				print("  Reward for rank #%d claimed: %s" % [claim.data.reward.rank, claim.data.reward.values])
+			else:
+				print("  Claim failed [%s], retry: %s" % [claim.errorCode, HorizonLeaderboard.isRewardRetryable(claim.errorCode)])
