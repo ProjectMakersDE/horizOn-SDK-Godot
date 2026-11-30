@@ -416,7 +416,10 @@ func getReward(board_key: String) -> Dictionary:
 ## @param board_key Board key of a board with a period
 ## @return {"success", "data", "errorCode", "error"}; `data` holds reward
 ##         (the status, see getReward()), alreadyClaimed and playerValues (the
-##         complete player values after the claim; Horizon.playerValues adopts it).
+##         complete player values after the claim; Horizon.playerValues adopts it)
+##         and playerValuesApplied. The claim succeeded whenever success is true.
+##         playerValuesApplied false means the local player values changed in
+##         flight (other user, newer state) and were not updated: reload them.
 func claimReward(board_key: String) -> Dictionary:
 	var precheck := _rewardPrecheck(board_key)
 	if not precheck.is_empty():
@@ -433,9 +436,13 @@ func claimReward(board_key: String) -> Dictionary:
 		return _failReward(ERROR_INVALID_RESPONSE, "")
 	var values: Variant = raw.get("playerValues")
 	var player_values: Dictionary = values.duplicate(true) if values is Dictionary else {}
+	var applied := false
 	if values is Dictionary and _values != null and _values.acceptServerState(user_id, values):
 		player_values = _values.getCurrentState()
-	var result := {"reward": reward, "alreadyClaimed": raw.alreadyClaimed, "playerValues": player_values}
+		applied = true
+	elif _values != null:
+		_logger.warning("Leaderboard reward claimed, but the local player values were not updated (reload them)")
+	var result := {"reward": reward, "alreadyClaimed": raw.alreadyClaimed, "playerValues": player_values, "playerValuesApplied": applied}
 	_lastErrorCode = ""
 	_logger.info("Leaderboard reward of '%s' %s" % [_normalizeBoardKey(board_key), "was already claimed" if raw.alreadyClaimed else "claimed"])
 	reward_claimed.emit(result.duplicate(true))

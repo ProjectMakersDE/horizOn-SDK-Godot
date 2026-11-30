@@ -84,7 +84,7 @@ func _run() -> void:
 	leaderboard.reward_claimed.connect(func(result: Dictionary): claimed.append(result))
 	var claim := await leaderboard.claimReward("weekly")
 	if not claim.success or claim.data.alreadyClaimed or claim.data.reward.status != HorizonLeaderboard.REWARD_CLAIMED \
-			or claim.data.reward.claimedAt != "2026-11-24T08:00:00Z" or claim.data.playerValues.values[0].balance != 150 \
+			or claim.data.reward.claimedAt != "2026-11-24T08:00:00Z" or claim.data.playerValues.values[0].balance != 150 or claim.data.playerValuesApplied != true \
 			or values.getCurrentState().get("revision") != 7 or values.getCurrentState().values[0].balance != 150 or claimed.size() != 1:
 		_fail("Claim must send only the player and adopt the returned player values, got %s" % claim); return
 	claim = await leaderboard.claimReward("weekly")
