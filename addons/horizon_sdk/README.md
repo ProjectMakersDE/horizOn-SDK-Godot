@@ -163,6 +163,28 @@ for entry in around:
         print("%s uses %s" % [entry.username, entry.profile.avatarId])
 ```
 
+#### Scoring periods and rank rewards
+
+A board with a weekly or monthly scoring period carries `period` in `listBoards()` (`{}` for a board without schedule): `type` (`CONTINUOUS`, `WEEKLY`, `MONTHLY`), `weekday` (1..7, Monday 1), `monthDay` (0..28, 0 is the last day), `hour` (UTC), the `current` and `previous` windows (`previous` with `finalAt` and `standingsFinal`), the reward tiers `rewards`, `previousRewards` and `nextRewards` (`[{from, to, values: [{key, amount}]}]`) and `tieRule` (`SHARED_RANK`: equal scores share a rank, 1, 1, 3).
+
+```gdscript
+# Standings of the last period (named boards only; default is the current period)
+var last: Array[HorizonLeaderboardEntry] = await Horizon.leaderboard.getTop(10, false, "weekly", HorizonLeaderboard.PERIOD_PREVIOUS)
+var window: Dictionary = Horizon.leaderboard.getLastPeriod()  # {start, end}, null = open, {} = no schedule
+# A board without a previous period: empty result, getLastErrorCode() == "NO_PREVIOUS_PERIOD"
+
+# Reward of the previous period: NONE, PENDING (finalAt), AVAILABLE (claimableUntil), CLAIMED (claimedAt)
+var reward: Dictionary = await Horizon.leaderboard.getReward("weekly")
+if reward.success and reward.data.status == HorizonLeaderboard.REWARD_AVAILABLE:
+    var claim: Dictionary = await Horizon.leaderboard.claimReward("weekly")
+    if claim.success:
+        print("Rank %d: %s (again: %s)" % [claim.data.reward.rank, claim.data.reward.values, claim.data.alreadyClaimed])
+    elif HorizonLeaderboard.isRewardRetryable(claim.errorCode):
+        pass  # REWARD_CONFLICT, rate limit or network: the same claim may be sent again
+```
+
+`getRank()` and `getAround()` take the same `period` argument; `PERIOD_CURRENT` sends no parameter. The reward calls need a signed-in player and send the player session (`Authorization: Bearer`). The server decides rank and amounts, the client sends only the player. A repeat claim returns `alreadyClaimed: true` and credits nothing, so a retry is safe. The claim result carries the complete `playerValues`, which `Horizon.playerValues` adopts, and `playerValuesApplied`. A successful result always means the reward is credited; `playerValuesApplied: false` means the local player values changed while the claim was in flight and were left alone, so reload them. Error codes: `NO_REWARD` (`404`), `REWARD_NOT_FINAL` (`409`, standings not final yet), `REWARD_CONFLICT` (`409`, parallel claim), `API_RATE_LIMITED` (`429`), local `SESSION_REQUIRED`, `BOARD_KEY_REQUIRED`, `INVALID_PERIOD`. Signals: `reward_loaded`, `reward_claimed`, `reward_failed(error, code)`. Unclaimed rewards expire when the following period ends. A validated run on a board whose period standings are already final fails with `PERIOD_CLOSED` (`409`, the run is cleared).
+
 ### Cloud Saves (Horizon.cloudSave)
 
 Sign in before saving or loading. JSON and binary requests carry the player session.
@@ -285,7 +307,7 @@ Horizon.validatedActions.discardRun()     # drop it without submitting
 
 A ticket is single use. After an accepted run, a `422` rejection (ticket and rule codes) and `403 SCORE_LIMIT_REACHED` the current run is cleared. `LEADERBOARD_MISMATCH` (`422`), `LEADERBOARD_NOT_FOUND` (`404`), `SCORE_REQUIRED` and `PLAYER_NAME_REQUIRED` (`400`) are checked before the server consumes the ticket, so the run stays and you may fix the request and submit again with the same ticket. After network errors, `401`, `429` and `503` it stays as well, and after `403 PLAYER_BANNED` (checked before the ticket is used; call `discardRun()` to give the run up). A new ticket needs a new `startRun()`. Sign-out also clears the run. After an accepted board run the leaderboard cache is cleared.
 
-Error codes from `getLastErrorCode()` and the `*_failed` signals: local `SESSION_REQUIRED`, `NO_ACTIVE_RUN`, `INVALID_INPUT_LOG_HASH`, `INVALID_CONTENT_DIGEST`; run start context `INITIAL_STATE_INVALID_ENCODING` (`400`), `INITIAL_STATE_TOO_LARGE` (`413`); ticket `TICKET_INVALID`, `TICKET_EXPIRED`, `TICKET_FOREIGN`, `TICKET_CONSUMED`, `LEADERBOARD_MISMATCH`; rules `STAGE_REQUIRED`, `STAGE_UNKNOWN`, `SCORE_ABOVE_MAX`, `SCORE_BELOW_MIN`, `STAGE_SCORE_ABOVE_MAX`, `STAGE_SCORE_BELOW_MIN`, `DURATION_TOO_SHORT`, `SCORE_RATE_TOO_HIGH`; values `UNKNOWN_VALUE_KEY`, `DUPLICATE_VALUE_KEY`, `EARNED_ABOVE_MAX`, `EARNED_BELOW_MIN`, `INSUFFICIENT_BALANCE`; others `SCORE_REQUIRED`, `PLAYER_NAME_REQUIRED`, `SCORE_LIMIT_REACHED`, `SESSION_FORBIDDEN`, `PLAYER_NOT_FOUND`, `LEADERBOARD_NOT_FOUND`, `RUN_RATE_LIMITED` and `RUN_CAPACITY_REACHED` (`429`, not retried automatically, the wait can be an hour), `VALIDATED_ACTIONS_UNAVAILABLE`, `PLAYER_BANNED` (`403`, the account banned the player from the board), `NOT_SUPPORTED`. Without a server code the SDK error name is used (for example `NETWORK_ERROR`).
+Error codes from `getLastErrorCode()` and the `*_failed` signals: local `SESSION_REQUIRED`, `NO_ACTIVE_RUN`, `INVALID_INPUT_LOG_HASH`, `INVALID_CONTENT_DIGEST`; run start context `INITIAL_STATE_INVALID_ENCODING` (`400`), `INITIAL_STATE_TOO_LARGE` (`413`); ticket `TICKET_INVALID`, `TICKET_EXPIRED`, `TICKET_FOREIGN`, `TICKET_CONSUMED`, `LEADERBOARD_MISMATCH`; rules `STAGE_REQUIRED`, `STAGE_UNKNOWN`, `SCORE_ABOVE_MAX`, `SCORE_BELOW_MIN`, `STAGE_SCORE_ABOVE_MAX`, `STAGE_SCORE_BELOW_MIN`, `DURATION_TOO_SHORT`, `SCORE_RATE_TOO_HIGH`; values `UNKNOWN_VALUE_KEY`, `DUPLICATE_VALUE_KEY`, `EARNED_ABOVE_MAX`, `EARNED_BELOW_MIN`, `INSUFFICIENT_BALANCE`; others `SCORE_REQUIRED`, `PLAYER_NAME_REQUIRED`, `SCORE_LIMIT_REACHED`, `SESSION_FORBIDDEN`, `PLAYER_NOT_FOUND`, `LEADERBOARD_NOT_FOUND`, `RUN_RATE_LIMITED` and `RUN_CAPACITY_REACHED` (`429`, not retried automatically, the wait can be an hour), `VALIDATED_ACTIONS_UNAVAILABLE`, `PLAYER_BANNED` (`403`, the account banned the player from the board), `PERIOD_CLOSED` (`409`, the standings of the run's period are final; the run is cleared), `NOT_SUPPORTED`. Without a server code the SDK error name is used (for example `NETWORK_ERROR`).
 
 A leaderboard with **Validated submissions only** (`validatedOnly: true` in `listBoards()`) refuses `submitScore()`: it returns `false` and `Horizon.leaderboard.getLastErrorCode()` is `VALIDATED_SUBMIT_REQUIRED`. A player the account banned from a board gets `PLAYER_BANNED` from `submitScore()` and from the validated submit; neither is retried.
 
@@ -427,6 +449,7 @@ Horizon.auth.signout_completed.connect(func(): print("Signed out"))
 Horizon.leaderboard.score_submitted.connect(func(score): print("Score: %d" % score))
 Horizon.leaderboard.top_entries_loaded.connect(func(entries): print("Loaded top"))
 Horizon.leaderboard.rank_loaded.connect(func(entry): print("Rank: %d" % entry.position))
+Horizon.leaderboard.reward_claimed.connect(func(result): print("Reward claimed: %s" % result.reward.values))
 ```
 
 ### Player Profile
