@@ -26,7 +26,7 @@ feature's signals and return values.
 | Items | `items_example.gd` (explicit item offer/purchase, inventory, equip/adjust/discard) |
 | Item Gifts | `item_gifts_example.gd` (set `project_id`; reviewed send persists the original intent, decline, Inbox claim) |
 | Achievements | `achievements_example.gd` (progress, atomic permanent-key unlock, legacy reward-status helpers) |
-| Steam Link | `steam_example.gd` (GodotSteam: sign in, friend match, Steam achievements, backfill after linking. Runs without GodotSteam and then answers `STEAM_MISSING`) |
+| Steam Integration | `steam_example.gd` (GodotSteam: sign in, friend match, Steam achievements, backfill after linking. Runs without GodotSteam and then answers `STEAM_MISSING`) |
 | Validated Actions | `validated_actions_example.gd` |
 | Validated Actions: server-owned player state | `validated_state_example.gd` |
 | Validated Actions: evidence upload | `validated_evidence_example.gd` |

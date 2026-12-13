@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Steam Link HTTP contract (sign in, link, friend match), on the Godot-only loopback port 20200.
+"""Steam Integration HTTP contract (sign in, link, friend match), on the Godot-only loopback port 20200.
 
-Fields and statuses follow docs/features/steam-link/API-ENDPOINTS.md of the horizOn workspace.
+Fields and statuses follow docs/features/steam-integration/API-ENDPOINTS.md of the horizOn workspace.
 Each expected request is served once in order: a transport repeat of a single-use ticket
 or of the friend match shows up as a mismatch of the next step.
 """

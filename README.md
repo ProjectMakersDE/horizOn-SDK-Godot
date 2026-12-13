@@ -29,7 +29,7 @@ Official Godot SDK for **horizOn** Backend-as-a-Service by [ProjectMakers](https
 | 📬 **Inbox** | Bounded personal/project notifications, read/remove and atomic Player Values claims |
 | 🎀 **Item Gifts** | Send one item privately through the Inbox, decline, safe return after decline or expiry |
 | 👥 **Friends** | Exact public lookup, explicit request actions and private own-player relationships |
-| 🎮 **Steam Link** | Steam sign in, Steam friend matching and Steam API names for achievements, no Steam dependency in the SDK |
+| 🎮 **Steam Integration** | Steam sign in, Steam friend matching and Steam API names for achievements, no Steam dependency in the SDK |
 | 🛡️ **Groups** | Explicit guild/team membership, roles, private data and bounded member pages |
 | ✅ **Validated Actions** | Server-checked runs: single-use tickets, server seed, rule checks before a score is written |
 | 💬 **Feedback** | Submit bug reports and feature requests |
@@ -151,9 +151,9 @@ await Horizon.auth.restoreAnonymousSession()
 await Horizon.auth.linkEmail("user@example.com", "password")
 await Horizon.auth.linkGoogle(google_code, google_redirect_uri)
 await Horizon.auth.linkApple(identity_token)
-var linked: Dictionary = await Horizon.auth.linkSteam(ticket_hex)  # see Steam Link
+var linked: Dictionary = await Horizon.auth.linkSteam(ticket_hex)  # see Steam Integration
 
-# Steam: one call signs in and creates the player on first start (see Steam Link)
+# Steam: one call signs in and creates the player on first start (see Steam Integration)
 var steam: Dictionary = await Horizon.auth.signInSteam(ticket_hex, persona_name)
 
 # Apple Sign-In - low-level (game already has the identity token)
@@ -1025,7 +1025,7 @@ fixtures verify SDK transport and cache behavior; backend transactions and real 
 are separate acceptance evidence.
 
 
-### Steam Link
+### Steam Integration
 
 The SDK never depends on Steamworks. Your game uses its own Steam library, for
 example [GodotSteam](https://godotsteam.com), and passes values in. Enable Steam for
@@ -1094,11 +1094,11 @@ Further codes are `STEAM_NOT_LINKED`, `INVALID_REQUEST` and `SESSION_REQUIRED`.
 
 Achievement definitions carry `steamApiName`. Unlock and statistic results keep
 `newlyUnlocked` as keys and add `newlyUnlockedSteamApiNames`, the Steam API names of the
-new unlocks that have one (empty when none or against servers before Steam Link).
+new unlocks that have one (empty when none or against servers before Steam Integration).
 `getUnlockedSteamApiNames()` reads the cached achievement state, so call
 `getAchievements` first.
 
-Steam Link is Cloud only. Against the self-hosted simpleServer every Steam call answers
+Steam Integration is Cloud only. Against the self-hosted simpleServer every Steam call answers
 `NOT_SUPPORTED`. `examples/features/steam_example.gd` shows the four steps with
 GodotSteam. It reaches GodotSteam through `Engine.get_singleton("Steam")`, so it parses
 and runs in a project without GodotSteam and then answers `STEAM_MISSING`.

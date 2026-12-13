@@ -1,5 +1,5 @@
 extends SceneTree
-## Steam Link against tests/mock_steam_server.py: sign in, link, friend match, simpleServer.
+## Steam Integration against tests/mock_steam_server.py: sign in, link, friend match, simpleServer.
 const USER := "00000000-0000-4000-8000-000000001200"
 const FRIEND := "00000000-0000-4000-8000-000000001201"
 
