@@ -6,9 +6,14 @@ signal friends_loaded(snapshot: Dictionary)
 signal friends_updated(snapshot: Dictionary)
 signal player_found(player: Dictionary)
 signal friends_failed(error: String, code: String)
+signal steam_friends_matched(result: Dictionary)
 signal _request_finished()
 
 const ENDPOINT := "/api/v1/app/friends"
+const STEAM_MATCH_ENDPOINT := "/api/v1/app/steam/friends/match"
+## Server limit STEAM_FRIENDS_MATCH_MAX_IDS
+const STEAM_MATCH_MAX_IDS: int = 2000
+const STEAM_MATCH_STATES: Array[String] = ["FRIEND", "REQUEST_SENT", "INCOMING", "LIMIT_REACHED", "BLOCKED_OR_UNAVAILABLE", "NONE"]
 var _http: HorizonHttpClient
 var _auth: HorizonAuth
 var _scope: Dictionary = {}
@@ -22,6 +27,7 @@ var _lastErrorCode: String = ""
 var _uuid: RegEx = RegEx.create_from_string("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\z")
 var _profileId: RegEx = RegEx.create_from_string("^[a-z0-9][a-z0-9._-]{0,31}\\z")
 var _friendCode: RegEx = RegEx.create_from_string("^H-[A-Za-z0-9_-]{21}[AQgw]\\z")
+var _steamId: RegEx = RegEx.create_from_string("^[0-9]{17}\\z")
 
 func initialize(http: HorizonHttpClient, auth: HorizonAuth) -> void:
 	_http = http
@@ -57,6 +63,61 @@ func blockPlayer(user_id: String, target_user_id: String, expected_revision: Var
 
 func unblockPlayer(user_id: String, target_user_id: String, expected_revision: Variant) -> Dictionary:
 	return await _mutate(user_id, target_user_id, expected_revision, "/unblock")
+
+## Find the horizOn players of this game among the player's Steam friends. Call once per
+## session with the immediate Steam friends (GodotSteam: getFriendCount/getFriendByIndex with
+## the immediate flag). With auto friends on the server sends or accepts silent friend
+## requests. When friendsRevision changed, the SDK reloads the friends snapshot (getFriends).
+## The command is sent once: on timeout or RATE_LIMITED wait retryAfterSeconds.
+## @param steam_ids SteamID64 values as int or 17 digit String, duplicates are ignored
+## @return {"success", "data": {"matches", "autoFriends", "friendsRevision", "friendsRefreshed"},
+##     "errorCode", "error", "retryAfterSeconds"}. matches: [{"steamId", "userId", "display", "state"}],
+##     state one of STEAM_MATCH_STATES. errorCode: STEAM_NOT_LINKED, RATE_LIMITED, INVALID_REQUEST,
+##     SESSION_REQUIRED, NOT_SUPPORTED, ...
+func matchSteamFriends(steam_ids: Array) -> Dictionary:
+	_syncScope()
+	if not _hasSession(): return _steamFail("SESSION_REQUIRED")
+	var user_id: String = _scope.user
+	var ids: Array[String] = []
+	var requested: Dictionary = {}
+	for raw: Variant in steam_ids:
+		var id: String = str(raw) if typeof(raw) == TYPE_INT else (raw if raw is String else "")
+		if _steamId.search(id) == null: return _steamFail("INVALID_REQUEST")
+		if not requested.has(id):
+			requested[id] = true
+			ids.append(id)
+	if ids.is_empty() or ids.size() > STEAM_MATCH_MAX_IDS or not _validUuid(user_id): return _steamFail("INVALID_REQUEST")
+	var scope: Dictionary = _scope.duplicate()
+	var queue_epoch: int = _queueEpoch
+	while _busy:
+		await _request_finished
+	_syncScope()
+	if scope != _scope or queue_epoch != _queueEpoch: return _steamFail("STALE_RESPONSE")
+	_busy = true
+	# One match per interval: a transport repeat would only answer RATE_LIMITED.
+	var response: HorizonNetworkResponse = await _http.postOnceAsync(STEAM_MATCH_ENDPOINT, {"userId": user_id, "steamIds": ids}, true)
+	_busy = false
+	_request_finished.emit()
+	_syncScope()
+	if scope != _scope: return _steamFail("STALE_RESPONSE")
+	if not response.isSuccess:
+		if response.statusCode == 401: clearCache()
+		return _steamFail(HorizonAuth.errorCodeOf(response), response.error, _retryAfter(response))
+	if not HorizonInbox._safeJson(response.rawBody) or not HorizonPlayerValues._safeJsonIntegers(response.rawBody, ["friendsRevision"]):
+		return _steamFail("INVALID_RESPONSE")
+	var data: Dictionary = _normalizeSteamMatch(response.data, requested)
+	if data.is_empty(): return _steamFail("INVALID_RESPONSE")
+	data.friendsRefreshed = false
+	if data.friendsRevision != _revision:
+		# Auto friends changed relationships: reload the snapshot the game renders.
+		_invalidate()
+		data.friendsRefreshed = (await getFriends(user_id)).success
+		_syncScope()
+		if scope != _scope: return _steamFail("STALE_RESPONSE")
+	_lastErrorCode = ""
+	var result: Dictionary = {"success": true, "data": data, "errorCode": "", "error": "", "retryAfterSeconds": 0}
+	steam_friends_matched.emit(result.duplicate(true))
+	return result
 
 func getCurrentFriends() -> Dictionary:
 	_syncScope()
@@ -231,6 +292,34 @@ func _reset() -> void:
 func _validUuid(value: Variant) -> bool: return value is String and _uuid.search(value) != null
 func _nonnegative(value: Variant) -> bool: return HorizonPlayerValues._safeNumber(value) and value >= 0
 func _time(value: Variant) -> bool: return value is String and HorizonPlayerValues._timeMillis(value) >= 0
+
+func _normalizeSteamMatch(raw: Variant, requested: Dictionary) -> Dictionary:
+	if not raw is Dictionary or not raw.get("matches") is Array or typeof(raw.get("autoFriends")) != TYPE_BOOL or not _nonnegative(raw.get("friendsRevision")): return {}
+	var matches: Array = []
+	var seen: Dictionary = {}
+	for row: Variant in raw.matches:
+		if not row is Dictionary or not row.get("steamId") is String or not requested.has(row.steamId) or seen.has(row.steamId): return {}
+		if not _validUuid(row.get("userId")) or not row.get("state") in STEAM_MATCH_STATES: return {}
+		seen[row.steamId] = true
+		var display: Variant = row.get("display")
+		if display != null:
+			display = _display(display)
+			if display.is_empty(): return {}
+		matches.append({"steamId": row.steamId, "userId": row.userId, "display": display, "state": row.state})
+	return {"matches": matches, "autoFriends": raw.autoFriends, "friendsRevision": int(raw.friendsRevision)}
+
+## Seconds until the next match: body retryAfterSeconds, else the Retry-After header.
+func _retryAfter(response: HorizonNetworkResponse) -> int:
+	if response.statusCode != 429: return 0
+	var body: Variant = JSON.parse_string(response.errorBody) if not response.errorBody.is_empty() else null
+	if body is Dictionary and HorizonPlayerValues._safeNumber(body.get("retryAfterSeconds")) and body.retryAfterSeconds >= 0:
+		return int(body.retryAfterSeconds)
+	return ceili(maxf(response.getHeader("Retry-After").to_float(), 0.0))
+
+func _steamFail(code: String, error: String = "", retry_after: int = 0) -> Dictionary:
+	var result: Dictionary = _fail(code, error)
+	result.retryAfterSeconds = retry_after
+	return result
 
 func _fail(code: String, error: String = "") -> Dictionary:
 	_lastErrorCode = code

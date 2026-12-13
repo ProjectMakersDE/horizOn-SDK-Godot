@@ -4,7 +4,8 @@ Official Godot SDK for **horizOn** Backend-as-a-Service by ProjectMakers.
 
 ## Features
 
-- **Authentication**: Email, anonymous, Google, and Apple sign-in/sign-up
+- **Authentication**: Email, anonymous, Google, Apple and Steam sign-in/sign-up, more sign in methods per player
+- **Steam Link**: Steam sign in, Steam friend matching and Steam API names for achievements, no Steam dependency in the SDK
 - **Leaderboards**: Submit scores, get rankings, view top players
 - **Cloud Saves**: Save and load player progress (JSON or binary)
 - **Remote Config**: Server-side configuration values
@@ -137,7 +138,40 @@ await Horizon.auth.resetPassword("token-from-email", "newPassword")
 
 # Email verification
 await Horizon.auth.verifyEmail("verification-token")
+
+# Add email, Google, Apple or Steam to the signed-in player (guest or not), same user ID
+var success = await Horizon.auth.linkEmail("user@example.com", "password")
 ```
+
+### Steam Link (Horizon.auth, Horizon.friends, Horizon.achievements)
+
+The SDK has no Steamworks dependency. Request a fresh Web API ticket for every call with
+your Steam library, for example GodotSteam:
+`Steam.getAuthTicketForWebApi(Horizon.STEAM_TICKET_IDENTITY)`, and pass the buffer as hex.
+
+```gdscript
+# 1. Login, creates the player on first start
+var signed_in: Dictionary = await Horizon.auth.signInSteam(ticket_hex, persona_name)
+# signed_in.data: {userId, created, steamId}, errorCode e.g. INVALID_STEAM_TICKET, STEAM_UNAVAILABLE
+
+# 2. Friends, once per session (RATE_LIMITED carries retryAfterSeconds)
+var matched: Dictionary = await Horizon.friends.matchSteamFriends(steam_friend_ids)
+
+# 3. Achievements: set the Steam names of new unlocks on Steam
+var unlocked: Dictionary = await Horizon.achievements.unlock(user_id, "first_win")
+for steam_api_name in unlocked.data.newlyUnlockedSteamApiNames:
+    Steam.setAchievement(steam_api_name)
+
+# 4. Backfill after linkSteam(): load achievements, then set every unlocked Steam name
+await Horizon.auth.linkSteam(fresh_ticket_hex)
+await Horizon.achievements.getAchievements(user_id)
+for steam_api_name in Horizon.achievements.getUnlockedSteamApiNames():
+    Steam.setAchievement(steam_api_name)
+Steam.storeStats()
+```
+
+Steam Link is Cloud only, the simpleServer answers `NOT_SUPPORTED`. The full example is
+`examples/features/steam_example.gd`. It runs without GodotSteam installed.
 
 ### Leaderboards (Horizon.leaderboard)
 

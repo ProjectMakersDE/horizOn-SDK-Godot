@@ -16,7 +16,7 @@ var email: String = ""
 ## User's display name
 var displayName: String = ""
 
-## Authentication type: "ANONYMOUS", "EMAIL", "GOOGLE", or "APPLE"
+## Authentication type: "ANONYMOUS", "EMAIL", "GOOGLE", "APPLE", or "STEAM"
 var authType: String = ""
 
 ## Session access token for authenticated requests
@@ -36,6 +36,9 @@ var googleId: String = ""
 
 ## Apple `sub` claim for Apple-authenticated users (empty for non-Apple users)
 var apple_user_id: String = ""
+
+## SteamID64 as a decimal string for Steam-authenticated or Steam-linked users (empty otherwise)
+var steamId: String = ""
 
 ## True when the email is an Apple Private Relay alias (`@privaterelay.appleid.com`)
 var is_private_relay_email: bool = false
@@ -65,6 +68,7 @@ func clear() -> void:
 	isAnonymous = false
 	googleId = ""
 	apple_user_id = ""
+	steamId = ""
 	is_private_relay_email = false
 	lastLoginTime = ""
 	message = ""
@@ -84,6 +88,7 @@ func toDict() -> Dictionary:
 		"isAnonymous": isAnonymous,
 		"googleId": googleId,
 		"apple_user_id": apple_user_id,
+		"steamId": steamId,
 		"is_private_relay_email": is_private_relay_email,
 		"lastLoginTime": lastLoginTime,
 		"message": message
@@ -116,6 +121,7 @@ static func fromDict(data: Dictionary) -> HorizonUserData:
 	user.isAnonymous = safeBool.call("isAnonymous", false)
 	user.googleId = safeStr.call("googleId", "")
 	user.apple_user_id = safeStr.call("apple_user_id", safeStr.call("appleUserId", ""))
+	user.steamId = safeStr.call("steamId", "")
 	user.is_private_relay_email = safeBool.call("is_private_relay_email", safeBool.call("isPrivateRelayEmail", false))
 	user.lastLoginTime = safeStr.call("lastLoginTime", "")
 	user.message = safeStr.call("message", "")
@@ -145,6 +151,7 @@ func updateFromAuthResponse(response: Dictionary) -> void:
 	isAnonymous = safeBool.call("isAnonymous", isAnonymous)
 	googleId = safeStr.call("googleId", googleId)
 	apple_user_id = safeStr.call("appleUserId", apple_user_id)
+	steamId = safeStr.call("steamId", steamId)
 	is_private_relay_email = safeBool.call("isPrivateRelayEmail", is_private_relay_email)
 	message = safeStr.call("message", message)
 	lastLoginTime = Time.get_datetime_string_from_system(true, true)
@@ -156,5 +163,7 @@ func updateFromAuthResponse(response: Dictionary) -> void:
 		authType = "APPLE"
 	elif not googleId.is_empty():
 		authType = "GOOGLE"
+	elif not steamId.is_empty():
+		authType = "STEAM"
 	elif not email.is_empty():
 		authType = "EMAIL"
