@@ -458,6 +458,7 @@ func _sendRequest(endpoint: String, method: int, data: Dictionary, useSessionTok
 				request_failed.emit(url, limitMsg)
 				var limited := HorizonNetworkResponse.failure(limitMsg, responseCode, HorizonErrorCodes.ErrorCode.API_RATE_LIMITED)
 				limited.serverCode = limitCode
+				limited.errorBody = limitBody
 				limited.headers = responseHeaders
 				return limited
 			if attemptCount < maxAttempts:

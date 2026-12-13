@@ -2,7 +2,8 @@
 ## horizOn SDK - Authentication Manager
 ## ============================================================
 ## Handles user authentication: signup, signin, email verification,
-## password reset, name change, and session management.
+## password reset, name change, account linking, Steam sign in, and
+## session management.
 ## ============================================================
 class_name HorizonAuth
 extends RefCounted
@@ -26,7 +27,8 @@ enum AuthType {
 	ANONYMOUS,
 	EMAIL,
 	GOOGLE,
-	APPLE
+	APPLE,
+	STEAM
 }
 
 ## Apple-specific error codes (passed through verbatim from the server)
@@ -36,6 +38,22 @@ const ERROR_APPLE_EMAIL_CONFLICT := "APPLE_EMAIL_CONFLICT"
 const ERROR_USER_ALREADY_EXISTS := "USER_ALREADY_EXISTS"
 const ERROR_USER_NOT_FOUND := "USER_NOT_FOUND"
 const ERROR_NETWORK_ERROR := "NETWORK_ERROR"
+
+## Identity the Steam Web API ticket must be requested with, e.g. with GodotSteam:
+## Steam.getAuthTicketForWebApi(STEAM_TICKET_IDENTITY). Also exposed as Horizon.STEAM_TICKET_IDENTITY.
+const STEAM_TICKET_IDENTITY := "horizon"
+
+## Steam and provider error codes (passed through verbatim from the server)
+const ERROR_INVALID_STEAM_TICKET := "INVALID_STEAM_TICKET"
+const ERROR_STEAM_NOT_CONFIGURED := "STEAM_NOT_CONFIGURED"
+const ERROR_STEAM_NOT_OWNED := "STEAM_NOT_OWNED"
+const ERROR_STEAM_UNAVAILABLE := "STEAM_UNAVAILABLE"
+const ERROR_PROVIDER_ALREADY_SET := "PROVIDER_ALREADY_SET"
+const ERROR_PROVIDER_ALREADY_LINKED := "PROVIDER_ALREADY_LINKED"
+const ERROR_SESSION_REQUIRED := "SESSION_REQUIRED"
+const ERROR_INVALID_RESPONSE := "INVALID_RESPONSE"
+## The backend has no Steam support (for example a self-hosted simpleServer)
+const ERROR_NOT_SUPPORTED := "NOT_SUPPORTED"
 
 ## Name of the optional iOS singleton exposed by the classic .gdip plugin
 const APPLE_SIGN_IN_SINGLETON := "HorizonAppleSignIn"
@@ -377,11 +395,12 @@ func _signIn(request: Dictionary) -> bool:
 	return false
 
 
-# ===== LINK GUEST ACCOUNT =====
+# ===== LINK ACCOUNT =====
 
-## Link the signed-in guest (anonymous) account to an email and password.
-## The user ID stays the same. The server sends a verification mail, so
-## isEmailVerified is false until verifyEmail() succeeds.
+## Add an email and password to the signed-in user. A guest becomes an email
+## user, a non guest user gains email as a further sign in method. The user ID
+## stays the same. The server sends a verification mail, so isEmailVerified is
+## false until verifyEmail() succeeds.
 ## @param email User's email address
 ## @param password User's password (4-32 characters)
 ## @param preferred_language Optional language for the verification mail
@@ -404,7 +423,7 @@ func linkEmail(email: String, password: String, preferred_language: String = "")
 	return await _link(request)
 
 
-## Link the signed-in guest (anonymous) account to a Google account.
+## Add a Google account to the signed-in user (guest or non guest).
 ## @param google_authorization_code Google OAuth authorization code
 ## @param google_redirect_uri The redirect URI used for OAuth (must match the one used to obtain the code)
 ## @return True if the account was linked
@@ -426,7 +445,7 @@ func linkGoogle(google_authorization_code: String, google_redirect_uri: String) 
 	})
 
 
-## Link the signed-in guest (anonymous) account to an Apple account using a pre-obtained identity token.
+## Add an Apple account to the signed-in user (guest or non guest) using a pre-obtained identity token.
 ## @param identity_token JWT returned by Apple after user consent
 ## @return True if the account was linked
 func linkApple(identity_token: String) -> bool:
@@ -441,38 +460,151 @@ func linkApple(identity_token: String) -> bool:
 	})
 
 
-## Internal link implementation.
+## Internal link implementation for the bool-returning link methods.
 func _link(request: Dictionary) -> bool:
-	if not isSignedIn() or not _currentUser.isAnonymous:
-		_logger.error("A signed-in guest account is required to link")
-		link_failed.emit("A signed-in guest account is required to link")
-		return false
+	return (await _performLink(request, false)).success
 
+
+## Link a provider to the signed-in user. Guests and non guest users may link:
+## the server answers PROVIDER_ALREADY_SET for a provider the user already has.
+## @param emit_code Emit the error code instead of the message on link_failed
+## @return {"success", "data", "errorCode", "error"}
+func _performLink(request: Dictionary, emit_code: bool) -> Dictionary:
+	if not isSignedIn():
+		_logger.error("A signed-in user is required to link")
+		return _authFailure(ERROR_SESSION_REQUIRED, "A signed-in user is required to link", link_failed, emit_code)
+
+	var wasGuest := _currentUser.isAnonymous
 	request["userId"] = _currentUser.userId
 	request["sessionToken"] = _currentUser.accessToken
 
-	var response := await _http.postAsync(ENDPOINT_LINK, request)
+	# A Steam ticket is single use: never let the transport repeat it.
+	var response: HorizonNetworkResponse = await _http.postOnceAsync(ENDPOINT_LINK, request) if request.get("type") == "STEAM" else await _http.postAsync(ENDPOINT_LINK, request)
 
 	if response.isSuccess and response.data is Dictionary \
 			and not _stringOf(response.data.get("userId")).is_empty():
 		var data: Dictionary = response.data.duplicate()
 		data["isAnonymous"] = false
 		_updateCurrentUser(data)
-		# The server deleted the guest token, so the stored one is dead.
-		_currentUser.anonymousToken = ""
-		clearAnonymousToken()
+		if wasGuest:
+			# The server deleted the guest token, so the stored one is dead.
+			_currentUser.anonymousToken = ""
+			clearAnonymousToken()
 		_cacheSession()
-		_logger.info("Guest account linked: %s" % data.get("userId"))
+		_logger.info("Account linked: %s" % data.get("userId"))
 		link_completed.emit(_currentUser)
-		return true
+		return {"success": true, "data": {"userId": _currentUser.userId, "steamId": _currentUser.steamId}, "errorCode": "", "error": ""}
 
 	var errorMsg := response.error
 	if errorMsg.is_empty() and response.data is Dictionary:
 		errorMsg = response.data.get("error", response.data.get("message", "Link failed"))
 
 	_logger.error("Link failed: %s" % errorMsg)
-	link_failed.emit(errorMsg)
-	return false
+	return _authFailure(errorCodeOf(response), errorMsg, link_failed, emit_code)
+
+
+# ===== STEAM =====
+
+## Sign in with a Steam Web API ticket. Creates the user on first start when
+## create_if_missing is true (default), so one call covers sign up and sign in.
+## Request a fresh ticket for every call and never reuse one, e.g. with GodotSteam:
+## Steam.getAuthTicketForWebApi(Horizon.STEAM_TICKET_IDENTITY), then hex encode the
+## ticket buffer. The SDK has no GodotSteam dependency and sends the ticket once.
+## Emits signin_completed or signin_failed with the error code.
+## @param ticket_hex The Web API ticket as hex string
+## @param display_name Optional name, only used when the user is created
+## @param create_if_missing Create the user when this Steam ID has none yet
+## @return {"success", "data": {"userId", "created", "steamId"}, "errorCode", "error"}
+##     errorCode: INVALID_STEAM_TICKET, STEAM_NOT_CONFIGURED, STEAM_NOT_OWNED,
+##     STEAM_UNAVAILABLE, USER_NOT_FOUND, USER_DEACTIVATED, USER_DELETED, NOT_SUPPORTED, ...
+func signInSteam(ticket_hex: String, display_name: String = "", create_if_missing: bool = true) -> Dictionary:
+	if not _isSteamTicket(ticket_hex):
+		_logger.error("A Steam Web API ticket in hex is required")
+		return _authFailure(ERROR_INVALID_STEAM_TICKET, "A Steam Web API ticket in hex is required", signin_failed, true)
+
+	var request := {
+		"type": "STEAM",
+		"steamTicket": ticket_hex,
+		"createIfMissing": create_if_missing
+	}
+	if not display_name.is_empty():
+		request["displayName"] = display_name
+
+	var response := await _http.postOnceAsync(ENDPOINT_SIGNIN, request)
+	if response.isSuccess and response.data is Dictionary \
+			and response.data.get("authStatus") == HorizonErrorCodes.AUTH_STATUS_AUTHENTICATED \
+			and not _stringOf(response.data.get("userId")).is_empty() \
+			and not _stringOf(response.data.get("accessToken")).is_empty():
+		var data: Dictionary = response.data.duplicate()
+		# The signin response has no isAnonymous: a Steam user is never a guest.
+		data["isAnonymous"] = false
+		if data.get("userId") != _currentUser.userId:
+			# Never mix fields of the previous player into the Steam user.
+			_currentUser.clear()
+		_updateCurrentUser(data)
+		_cacheSession()
+		var created: bool = data.get("created") == true
+		_logger.info("Steam user signed in: %s (created: %s)" % [_currentUser.userId, created])
+		signin_completed.emit(_currentUser)
+		return {"success": true, "data": {"userId": _currentUser.userId, "created": created, "steamId": _currentUser.steamId}, "errorCode": "", "error": ""}
+
+	var errorMsg := response.error
+	if errorMsg.is_empty() and response.data is Dictionary:
+		errorMsg = _stringOf(response.data.get("message"))
+	var code := errorCodeOf(response)
+	_logger.error("Steam sign in failed: %s %s" % [code, errorMsg])
+	return _authFailure(code, errorMsg, signin_failed, true)
+
+
+## Link Steam to the signed-in user (guest or non guest). A guest becomes a
+## Steam user with the same user ID. Request a fresh ticket for this call.
+## Emits link_completed or link_failed with the error code.
+## @param ticket_hex The Web API ticket as hex string
+## @return {"success", "data": {"userId", "steamId"}, "errorCode", "error"}
+##     errorCode: PROVIDER_ALREADY_SET, PROVIDER_ALREADY_LINKED, INVALID_STEAM_TICKET,
+##     STEAM_NOT_CONFIGURED, STEAM_NOT_OWNED, STEAM_UNAVAILABLE, SESSION_REQUIRED, NOT_SUPPORTED, ...
+func linkSteam(ticket_hex: String) -> Dictionary:
+	if not _isSteamTicket(ticket_hex):
+		_logger.error("A Steam Web API ticket in hex is required")
+		return _authFailure(ERROR_INVALID_STEAM_TICKET, "A Steam Web API ticket in hex is required", link_failed, true)
+	return await _performLink({"type": "STEAM", "steamTicket": ticket_hex}, true)
+
+
+## A Web API ticket: 1 to 4096 hex characters.
+func _isSteamTicket(ticket_hex: String) -> bool:
+	if ticket_hex.is_empty() or ticket_hex.length() > 4096:
+		return false
+	return RegEx.create_from_string("^[0-9A-Fa-f]+\\z").search(ticket_hex) != null
+
+
+## Machine readable error of a failed auth, link or Steam response: the server's
+## authStatus, else its code, else a name from the HTTP status. A backend
+## without Steam (simpleServer) answers 501, a missing route or BAD_REQUEST
+## for the unknown type: all become NOT_SUPPORTED.
+static func errorCodeOf(response: HorizonNetworkResponse) -> String:
+	var body: Variant = response.data
+	if not response.isSuccess:
+		body = JSON.parse_string(response.errorBody) if not response.errorBody.is_empty() else null
+	var status: String = ""
+	if body is Dictionary and body.get("authStatus") is String:
+		status = body.authStatus
+	if response.statusCode == 501 or response.serverCode in [ERROR_NOT_SUPPORTED, "FEATURE_NOT_SUPPORTED"]:
+		return ERROR_NOT_SUPPORTED
+	if not status.is_empty() and status != HorizonErrorCodes.AUTH_STATUS_AUTHENTICATED:
+		return status
+	if response.isSuccess:
+		return ERROR_INVALID_RESPONSE
+	if (response.statusCode == 404 and response.serverCode in ["", "NOT_FOUND"]) \
+			or (response.statusCode == 400 and response.serverCode == "BAD_REQUEST"):
+		return ERROR_NOT_SUPPORTED
+	return HorizonInbox._responseCode(response)
+
+
+## Emit a failure on the given signal and build the result dictionary.
+func _authFailure(code: String, message: String, failed_signal: Signal, emit_code: bool) -> Dictionary:
+	var text := message if not message.is_empty() else code
+	failed_signal.emit(code if emit_code else text)
+	return {"success": false, "data": {}, "errorCode": code, "error": text}
 
 
 # ===== CHECK AUTH =====

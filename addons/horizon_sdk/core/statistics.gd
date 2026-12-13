@@ -209,6 +209,10 @@ func _acceptSnapshot(data: Variant) -> Dictionary:
 		value["value"] = int(value["value"])
 	for definition: Dictionary in _definitions:
 		if not keys.has(definition["key"]): return {}
+	# Steam API names of the achievements this batch unlocked, for the game's Steam call.
+	var steam_names: Variant = HorizonAchievements.newlyUnlockedSteamApiNames(data)
+	if steam_names == null: return {}
+	result["newlyUnlockedSteamApiNames"] = steam_names
 	result["revision"] = int(data["revision"])
 	result["definitionVersion"] = _version
 	result["definitions"] = _definitions.duplicate(true)
