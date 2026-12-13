@@ -1,5 +1,5 @@
 extends SceneTree
-## Player changes during Steam Link requests: a late link answer, a sign in of another
+## Player changes during Steam Integration requests: a late link answer, a sign in of another
 ## player after a Steam user, and a friend match whose snapshot reload outlives the player.
 const USER_A := "00000000-0000-4000-8000-000000001210"
 const USER_B := "00000000-0000-4000-8000-000000001211"

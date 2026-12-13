@@ -1,6 +1,6 @@
 extends Node
 ## ============================================================
-## horizOn SDK - Steam Link Example (GodotSteam)
+## horizOn SDK - Steam Integration Example (GodotSteam)
 ## ============================================================
 ## The four Steam steps: sign in, match Steam friends, set unlocked
 ## achievements on Steam, and backfill after linking Steam to an

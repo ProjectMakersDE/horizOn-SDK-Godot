@@ -46,7 +46,7 @@ func _run() -> void:
 	achievements.initialize(http, auth, null, statistics)
 
 	if not _check(achievements.getUnlockedSteamApiNames().is_empty(), "No cache, no backfill names"): return
-	# Definitions of servers before Steam Link have no steamApiName and read as null.
+	# Definitions of servers before Steam Integration have no steamApiName and read as null.
 	var legacy: Dictionary = _snapshot(1, "a", 1, [])
 	legacy.definitions[0].erase("steamApiName")
 	http.responses = [legacy]
@@ -74,7 +74,7 @@ func _run() -> void:
 	old_server.erase("newlyUnlockedSteamApiNames")
 	http.responses = [old_server]
 	unlocked = await achievements.unlock(USER, "speedrun")
-	if not _check(unlocked.success and unlocked.data.newlyUnlockedSteamApiNames.is_empty(), "A server before Steam Link yields no Steam names"): return
+	if not _check(unlocked.success and unlocked.data.newlyUnlockedSteamApiNames.is_empty(), "A server before Steam Integration yields no Steam names"): return
 	var forged: Dictionary = unlock_response.duplicate(true)
 	forged.achievements = _snapshot(6, "f", 6, ["first_win", "speedrun"])
 	forged.newlyUnlockedSteamApiNames = ["ACH_A", "ACH_B"]

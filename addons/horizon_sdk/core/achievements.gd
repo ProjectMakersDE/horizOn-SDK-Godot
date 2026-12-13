@@ -239,7 +239,7 @@ func _definition(raw: Variant) -> Dictionary:
 	if not raw.get("rewards") is Dictionary: return {}
 	var rewards: Variant = _amounts(raw.rewards.get("values"))
 	if rewards == null: return {}
-	# Servers before Steam Link omit the field: null means no Steam achievement.
+	# Servers before Steam Integration omit the field: null means no Steam achievement.
 	var steam: Variant = raw.get("steamApiName")
 	if steam != null and not _isSteamApiName(steam): return {}
 	return {"key": raw.key, "name": raw.name, "description": raw.description, "imageUrl": image, "hidden": raw.hidden, "active": raw.active, "mode": raw.mode, "condition": condition, "rewards": {"values": rewards}, "steamApiName": steam}
@@ -300,7 +300,7 @@ func _validKey(value: Variant) -> bool: return value is String and _key.search(v
 
 ## `newlyUnlockedSteamApiNames` of an unlock or statistic response: the Steam API names
 ## of the newly unlocked achievements that have one, for the game's Steam call. Servers
-## before Steam Link omit the field, which reads as empty. Returns null when malformed.
+## before Steam Integration omit the field, which reads as empty. Returns null when malformed.
 static func newlyUnlockedSteamApiNames(response: Dictionary) -> Variant:
 	var names: Array[String] = []
 	var raw: Variant = response.get("newlyUnlockedSteamApiNames")

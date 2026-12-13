@@ -5,7 +5,7 @@ Official Godot SDK for **horizOn** Backend-as-a-Service by ProjectMakers.
 ## Features
 
 - **Authentication**: Email, anonymous, Google, Apple and Steam sign-in/sign-up, more sign in methods per player
-- **Steam Link**: Steam sign in, Steam friend matching and Steam API names for achievements, no Steam dependency in the SDK
+- **Steam Integration**: Steam sign in, Steam friend matching and Steam API names for achievements, no Steam dependency in the SDK
 - **Leaderboards**: Submit scores, get rankings, view top players
 - **Cloud Saves**: Save and load player progress (JSON or binary)
 - **Remote Config**: Server-side configuration values
@@ -143,7 +143,7 @@ await Horizon.auth.verifyEmail("verification-token")
 var success = await Horizon.auth.linkEmail("user@example.com", "password")
 ```
 
-### Steam Link (Horizon.auth, Horizon.friends, Horizon.achievements)
+### Steam Integration (Horizon.auth, Horizon.friends, Horizon.achievements)
 
 The SDK has no Steamworks dependency. Request a fresh Web API ticket for every call with
 your Steam library, for example GodotSteam:
@@ -170,7 +170,7 @@ for steam_api_name in Horizon.achievements.getUnlockedSteamApiNames():
 Steam.storeStats()
 ```
 
-Steam Link is Cloud only, the simpleServer answers `NOT_SUPPORTED`. The full example is
+Steam Integration is Cloud only, the simpleServer answers `NOT_SUPPORTED`. The full example is
 `examples/features/steam_example.gd`. It runs without GodotSteam installed.
 
 ### Leaderboards (Horizon.leaderboard)
