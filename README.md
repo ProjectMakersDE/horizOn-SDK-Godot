@@ -1075,9 +1075,12 @@ deactivated, deleted and rate limit statuses. The constants live on `HorizonAuth
 
 `linkEmail`, `linkGoogle`, `linkApple` and `linkSteam` work for guests and, since Steam
 Link, for non guest players too. A guest becomes that account type and its stored guest
-token is cleared. A non guest player keeps its account type and gains the further sign in
-method. A provider the player already has answers `PROVIDER_ALREADY_SET`, a provider ID of
-another player answers `PROVIDER_ALREADY_LINKED`.
+token is cleared. A non guest player keeps its account type, email and verification state
+and gains only the further sign in method. Linking email to a non guest sets the email with
+the verification state the server answers. A provider the player already has answers
+`PROVIDER_ALREADY_SET`, a provider ID of another player answers `PROVIDER_ALREADY_LINKED`.
+A link answer that arrives after the player signed out or changed is dropped with
+`STALE_RESPONSE`. A sign in of another player clears the previous player's identity fields.
 
 `matchSteamFriends(steam_ids)` sends 1 to 2000 Steam IDs (`HorizonFriends.STEAM_MATCH_MAX_IDS`,
 duplicates are dropped) for the signed in player and returns `{success, data: {matches,

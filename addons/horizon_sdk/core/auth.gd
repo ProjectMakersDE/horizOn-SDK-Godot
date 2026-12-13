@@ -52,6 +52,8 @@ const ERROR_PROVIDER_ALREADY_SET := "PROVIDER_ALREADY_SET"
 const ERROR_PROVIDER_ALREADY_LINKED := "PROVIDER_ALREADY_LINKED"
 const ERROR_SESSION_REQUIRED := "SESSION_REQUIRED"
 const ERROR_INVALID_RESPONSE := "INVALID_RESPONSE"
+## The player changed while a request was in flight
+const ERROR_STALE_RESPONSE := "STALE_RESPONSE"
 ## The backend has no Steam support (for example a self-hosted simpleServer)
 const ERROR_NOT_SUPPORTED := "NOT_SUPPORTED"
 
@@ -460,6 +462,22 @@ func linkApple(identity_token: String) -> bool:
 	})
 
 
+## A non guest player keeps its account, its email and its verification state:
+## only the added provider is merged. Email changes only when EMAIL is linked,
+## with the verification state the server answers (pending until verifyEmail()).
+func _mergeLinkedProvider(type: Variant, data: Dictionary, request: Dictionary) -> void:
+	match type:
+		"STEAM":
+			_currentUser.steamId = _stringOf(data.get("steamId")) if not _stringOf(data.get("steamId")).is_empty() else _currentUser.steamId
+		"GOOGLE":
+			_currentUser.googleId = _stringOf(data.get("googleId")) if not _stringOf(data.get("googleId")).is_empty() else _currentUser.googleId
+		"APPLE":
+			_currentUser.apple_user_id = _stringOf(data.get("appleUserId")) if not _stringOf(data.get("appleUserId")).is_empty() else _currentUser.apple_user_id
+		"EMAIL":
+			_currentUser.email = _stringOf(data.get("email")) if not _stringOf(data.get("email")).is_empty() else str(request.get("email", ""))
+			_currentUser.isEmailVerified = data.get("isVerified") == true
+
+
 ## Internal link implementation for the bool-returning link methods.
 func _link(request: Dictionary) -> bool:
 	return (await _performLink(request, false)).success
@@ -475,21 +493,31 @@ func _performLink(request: Dictionary, emit_code: bool) -> Dictionary:
 		return _authFailure(ERROR_SESSION_REQUIRED, "A signed-in user is required to link", link_failed, emit_code)
 
 	var wasGuest := _currentUser.isAnonymous
-	request["userId"] = _currentUser.userId
-	request["sessionToken"] = _currentUser.accessToken
+	var userId := _currentUser.userId
+	var sessionToken := _currentUser.accessToken
+	request["userId"] = userId
+	request["sessionToken"] = sessionToken
 
 	# A Steam ticket is single use: never let the transport repeat it.
 	var response: HorizonNetworkResponse = await _http.postOnceAsync(ENDPOINT_LINK, request) if request.get("type") == "STEAM" else await _http.postAsync(ENDPOINT_LINK, request)
 
+	# The player signed out or changed while the link was in flight: never write the
+	# answer for the old player into the current one.
+	if _currentUser.userId != userId or _currentUser.accessToken != sessionToken:
+		_logger.warning("Link response arrived after the player changed")
+		return _authFailure(ERROR_STALE_RESPONSE, "The player changed while linking", link_failed, emit_code)
+
 	if response.isSuccess and response.data is Dictionary \
-			and not _stringOf(response.data.get("userId")).is_empty():
+			and response.data.get("userId") == userId:
 		var data: Dictionary = response.data.duplicate()
-		data["isAnonymous"] = false
-		_updateCurrentUser(data)
 		if wasGuest:
+			data["isAnonymous"] = false
+			_updateCurrentUser(data)
 			# The server deleted the guest token, so the stored one is dead.
 			_currentUser.anonymousToken = ""
 			clearAnonymousToken()
+		else:
+			_mergeLinkedProvider(request.get("type"), data, request)
 		_cacheSession()
 		_logger.info("Account linked: %s" % data.get("userId"))
 		link_completed.emit(_currentUser)
@@ -538,9 +566,6 @@ func signInSteam(ticket_hex: String, display_name: String = "", create_if_missin
 		var data: Dictionary = response.data.duplicate()
 		# The signin response has no isAnonymous: a Steam user is never a guest.
 		data["isAnonymous"] = false
-		if data.get("userId") != _currentUser.userId:
-			# Never mix fields of the previous player into the Steam user.
-			_currentUser.clear()
 		_updateCurrentUser(data)
 		_cacheSession()
 		var created: bool = data.get("created") == true
@@ -773,6 +798,10 @@ func signOut(keep_anonymous_token: bool = true) -> void:
 
 ## Update current user data from auth response.
 func _updateCurrentUser(response: Dictionary) -> void:
+	var newUserId: Variant = response.get("userId")
+	if newUserId is String and not newUserId.is_empty() and newUserId != _currentUser.userId:
+		# Another player: never carry identity fields (email, provider IDs) over.
+		_currentUser.clear()
 	_currentUser.updateFromAuthResponse(response)
 
 	# Set session token in HTTP client

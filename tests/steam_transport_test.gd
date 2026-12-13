@@ -52,6 +52,10 @@ func _run() -> void:
 
 	if not _check(await auth.linkEmail("p@example.invalid", "not-a-real-password"), "A non guest user can add email"): return
 	if not _check(auth.getCurrentUser().email == "p@example.invalid" and auth.getCurrentUser().steamId == "76561198000000042" and auth.hasCachedAnonymousToken(), "A non guest link keeps the Steam ID and never deletes a stored guest token"): return
+	if not _check(not auth.getCurrentUser().isEmailVerified and auth.getCurrentUser().authType == "STEAM", "An email link on a non guest stays unverified and keeps the account type"): return
+	if not _check(await auth.linkGoogle("code", "http://localhost/cb"), "A non guest user can add Google"): return
+	user = auth.getCurrentUser()
+	if not _check(user.googleId == "g-1" and user.email == "p@example.invalid" and not user.isEmailVerified and user.authType == "STEAM" and user.steamId == "76561198000000042", "A non guest provider link merges only the provider ID, never email or verification"): return
 	var already: Dictionary = await auth.linkSteam("ABCDEF02")
 	if not _check(not already.success and already.errorCode == "PROVIDER_ALREADY_SET", "409 PROVIDER_ALREADY_SET is typed"): return
 

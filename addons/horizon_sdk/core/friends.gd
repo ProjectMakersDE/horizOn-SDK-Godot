@@ -112,6 +112,8 @@ func matchSteamFriends(steam_ids: Array) -> Dictionary:
 		# Auto friends changed relationships: reload the snapshot the game renders.
 		_invalidate()
 		data.friendsRefreshed = (await getFriends(user_id)).success
+		_syncScope()
+		if scope != _scope: return _steamFail("STALE_RESPONSE")
 	_lastErrorCode = ""
 	var result: Dictionary = {"success": true, "data": data, "errorCode": "", "error": "", "retryAfterSeconds": 0}
 	steam_friends_matched.emit(result.duplicate(true))

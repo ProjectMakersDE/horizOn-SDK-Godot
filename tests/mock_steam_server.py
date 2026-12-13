@@ -49,6 +49,11 @@ EXPECTED = [
                     "userId": USER, "sessionToken": "steam-session"}, None,
      200, {"userId": USER, "email": "p@example.invalid", "isAnonymous": False, "isVerified": False,
            "authStatus": "AUTHENTICATED", "message": "Verification mail sent"}, {}),
+    # A non guest link answers the provider's email: the SDK must keep the stored one.
+    ("POST", LINK, {"type": "GOOGLE", "googleAuthorizationCode": "code", "googleRedirectUri": "http://localhost/cb",
+                    "userId": USER, "sessionToken": "steam-session"}, None,
+     200, {"userId": USER, "email": "google@example.invalid", "googleId": "g-1", "isAnonymous": False,
+           "isVerified": True, "authStatus": "AUTHENTICATED", "message": "ok"}, {}),
     ("POST", LINK, {"type": "STEAM", "steamTicket": "ABCDEF02", "userId": USER, "sessionToken": "steam-session"}, None,
      409, {"authStatus": "PROVIDER_ALREADY_SET", "message": "Steam is already set"}, {}),
     ("POST", MATCH, {"userId": USER, "steamIds": ["76561198000000001", "76561198000000002"]}, "steam-session",
