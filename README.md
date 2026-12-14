@@ -16,7 +16,7 @@ Official Godot SDK for **horizOn** Backend-as-a-Service by [ProjectMakers](https
 
 | Feature | Description |
 |---------|-------------|
-| 🔐 **Authentication** | Email, anonymous, Google, and Apple sign-in/sign-up |
+| 🔐 **Authentication** | Email, anonymous, Google, Apple and Steam sign-in/sign-up, more sign in methods per player |
 | 🏆 **Leaderboards** | Submit scores, get rankings, view top players |
 | ☁️ **Cloud Saves** | Save and load player progress (JSON or binary) |
 | 🔄 **Realtime** | Optional Cloud invalidations for inbox, friends, groups, matches and chat; HTTP content reload |
@@ -29,6 +29,7 @@ Official Godot SDK for **horizOn** Backend-as-a-Service by [ProjectMakers](https
 | 📬 **Inbox** | Bounded personal/project notifications, read/remove and atomic Player Values claims |
 | 🎀 **Item Gifts** | Send one item privately through the Inbox, decline, safe return after decline or expiry |
 | 👥 **Friends** | Exact public lookup, explicit request actions and private own-player relationships |
+| 🎮 **Steam Integration** | Steam sign in, Steam friend matching and Steam API names for achievements, no Steam dependency in the SDK |
 | 🛡️ **Groups** | Explicit guild/team membership, roles, private data and bounded member pages |
 | ✅ **Validated Actions** | Server-checked runs: single-use tickets, server seed, rule checks before a score is written |
 | 💬 **Feedback** | Submit bug reports and feature requests |
@@ -144,11 +145,16 @@ await Horizon.auth.signInEmail("user@example.com", "password")
 await Horizon.auth.signUpAnonymous("DisplayName")
 await Horizon.auth.restoreAnonymousSession()
 
-# Switch a signed-in guest account to email, Google or Apple, keeping the same user ID.
-# Email needs verifyEmail() afterwards; Google and Apple are verified at once.
+# Add email, Google, Apple or Steam to the signed-in player, keeping the same user ID.
+# A guest becomes that account type. A non guest player gains a further sign in method.
+# Email needs verifyEmail() afterwards. Google, Apple and Steam are verified at once.
 await Horizon.auth.linkEmail("user@example.com", "password")
 await Horizon.auth.linkGoogle(google_code, google_redirect_uri)
 await Horizon.auth.linkApple(identity_token)
+var linked: Dictionary = await Horizon.auth.linkSteam(ticket_hex)  # see Steam Integration
+
+# Steam: one call signs in and creates the player on first start (see Steam Integration)
+var steam: Dictionary = await Horizon.auth.signInSteam(ticket_hex, persona_name)
 
 # Apple Sign-In - low-level (game already has the identity token)
 await Horizon.auth.signUpApple(identity_token, "Jane", "Doe")
@@ -167,6 +173,8 @@ if Horizon.isSignedIn():
     # Apple users expose `apple_user_id` and `is_private_relay_email`
     if user.authType == "APPLE":
         print(user.apple_user_id, user.is_private_relay_email)
+    # Steam users and players who linked Steam expose `steamId` (SteamID64 as String)
+    print(user.steamId)
 
 # Sign out
 Horizon.auth.signOut()
@@ -938,8 +946,9 @@ var delivered: Dictionary = await Horizon.achievements.deliverRewards(user_id, [
 
 All three methods return `{success, data, errorCode, error}`. Snapshot `data` holds
 `userId`, `revision`, opaque player-specific `definitionVersion`, materialized
-`definitions`, `progress`, `limits` and `serverTime`. Unlock data holds `achievements`,
-`newlyUnlocked`, `replayed` and `deliveryResults`; delivery data holds `achievements`
+`definitions`, `progress`, `limits` and `serverTime`. Each definition carries
+`steamApiName` (String or `null`). Unlock data holds `achievements`,
+`newlyUnlocked` (keys), `newlyUnlockedSteamApiNames`, `replayed` and `deliveryResults`. Delivery data holds `achievements`
 and `results`. `getAchievements(user_id, definition_version = "")` sends a conditional
 version only when this manager owns the matching metadata cache. `null` retains
 that cache; `[]` replaces it. Hidden metadata becomes visible only after unlock.
@@ -1014,6 +1023,88 @@ wire integer/duplicate-name rejection, retained downgrade lists, crossed request
 revision/time floors, serialization and context/queue/completion-callback races. These local
 fixtures verify SDK transport and cache behavior; backend transactions and real Cloud realtime
 are separate acceptance evidence.
+
+
+### Steam Integration
+
+The SDK never depends on Steamworks. Your game uses its own Steam library, for
+example [GodotSteam](https://godotsteam.com), and passes values in. Enable Steam for
+your API key in the dashboard first (App ID and publisher key) and give achievements
+a Steam API name there.
+
+Request a Web API ticket with the identity `Horizon.STEAM_TICKET_IDENTITY` (`"horizon"`)
+and hex encode its buffer. Request a fresh ticket for every `signInSteam` and `linkSteam`
+call and never reuse one. The SDK sends Steam commands exactly once, without transport retries.
+
+```gdscript
+# 1. Login: creates the player on first start unless create_if_missing is false
+var signed_in: Dictionary = await Horizon.auth.signInSteam(ticket_hex, persona_name)
+if signed_in.success:
+    print(signed_in.data.userId, signed_in.data.steamId, signed_in.data.created)
+
+# 2. Friends, once per session: immediate Steam friends as int or 17 digit String
+var matched: Dictionary = await Horizon.friends.matchSteamFriends(steam_friend_ids)
+for entry in matched.data.get("matches", []):
+    print(entry.steamId, entry.userId, entry.state)
+
+# 3. Achievements: horizOn unlocks, the game sets them on Steam
+var unlocked: Dictionary = await Horizon.achievements.unlock(user_id, "first_win")
+for steam_api_name in unlocked.data.newlyUnlockedSteamApiNames:
+    Steam.setAchievement(steam_api_name)
+Steam.storeStats()
+
+# 4. Backfill after linking Steam to an older account
+await Horizon.auth.linkSteam(fresh_ticket_hex)
+await Horizon.achievements.getAchievements(user_id)
+for steam_api_name in Horizon.achievements.getUnlockedSteamApiNames():
+    Steam.setAchievement(steam_api_name)
+Steam.storeStats()
+```
+
+`signInSteam(ticket_hex, display_name = "", create_if_missing = true)` returns
+`{success, data: {userId, created, steamId}, errorCode, error}` and emits
+`signin_completed` or `signin_failed` with the error code. `display_name` is only used
+when the player is created. `linkSteam(ticket_hex)` returns
+`{success, data: {userId, steamId}, errorCode, error}` and emits `link_completed` or
+`link_failed`. Error codes are `INVALID_STEAM_TICKET`, `STEAM_NOT_CONFIGURED`,
+`STEAM_NOT_OWNED`, `STEAM_UNAVAILABLE` (Valve did not answer, nothing was created, retry
+later with a new ticket), `USER_NOT_FOUND` (sign in with `create_if_missing` false),
+`PROVIDER_ALREADY_SET` and `PROVIDER_ALREADY_LINKED` (link), plus the existing
+deactivated, deleted and rate limit statuses. The constants live on `HorizonAuth`
+(`HorizonAuth.ERROR_STEAM_NOT_OWNED` and so on).
+
+`linkEmail`, `linkGoogle`, `linkApple` and `linkSteam` work for guests and, since Steam
+Link, for non guest players too. A guest becomes that account type and its stored guest
+token is cleared. A non guest player keeps its account type, email and verification state
+and gains only the further sign in method. Linking email to a non guest sets the email with
+the verification state the server answers. A provider the player already has answers
+`PROVIDER_ALREADY_SET`, a provider ID of another player answers `PROVIDER_ALREADY_LINKED`.
+A link answer that arrives after the player signed out or changed is dropped with
+`STALE_RESPONSE`. A sign in of another player clears the previous player's identity fields.
+
+`matchSteamFriends(steam_ids)` sends 1 to 2000 Steam IDs (`HorizonFriends.STEAM_MATCH_MAX_IDS`,
+duplicates are dropped) for the signed in player and returns `{success, data: {matches,
+autoFriends, friendsRevision, friendsRefreshed}, errorCode, error, retryAfterSeconds}`.
+Each match is `{steamId, userId, display, state}` with `state` one of `FRIEND`,
+`REQUEST_SENT`, `INCOMING`, `LIMIT_REACHED`, `BLOCKED_OR_UNAVAILABLE` and `NONE`. Only Steam
+IDs from the request appear. When `friendsRevision` differs from the cached friends
+snapshot, the SDK reloads it with `getFriends` and sets `friendsRefreshed`. The server
+allows one match per player every 10 minutes: `RATE_LIMITED` carries `retryAfterSeconds`.
+Further codes are `STEAM_NOT_LINKED`, `INVALID_REQUEST` and `SESSION_REQUIRED`.
+
+Achievement definitions carry `steamApiName`. Unlock and statistic results keep
+`newlyUnlocked` as keys and add `newlyUnlockedSteamApiNames`, the Steam API names of the
+new unlocks that have one (empty when none or against servers before Steam Integration).
+`getUnlockedSteamApiNames()` reads the cached achievement state, so call
+`getAchievements` first.
+
+Steam Integration is Cloud only. Against the self-hosted simpleServer every Steam call answers
+`NOT_SUPPORTED`. `examples/features/steam_example.gd` shows the four steps with
+GodotSteam. It reaches GodotSteam through `Engine.get_singleton("Steam")`, so it parses
+and runs in a project without GodotSteam and then answers `STEAM_MISSING`.
+`tests/steam_transport_test.gd` covers sign in, link, friend match and `NOT_SUPPORTED` over
+loopback HTTP on port 20200. `tests/steam_achievements_policy_test.gd` covers the
+achievement fields. A real Steam ticket and Valve validation are not part of these tests.
 
 
 ## Groups: explicit reviewed player commands

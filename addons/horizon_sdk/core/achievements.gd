@@ -23,6 +23,7 @@ var _busy: bool = false
 var _lastErrorCode: String = ""
 var _key: RegEx = RegEx.create_from_string("^[a-z0-9][a-z0-9._-]{0,23}\\z")
 var _version: RegEx = RegEx.create_from_string("^[0-9a-f]{64}\\z")
+static var _steamApiName: RegEx = RegEx.create_from_string("^[A-Za-z0-9_]{1,128}\\z")
 
 func initialize(http: HorizonHttpClient, auth: HorizonAuth, inbox: HorizonInbox = null, statistics: HorizonStatistics = null, values: HorizonPlayerValues = null) -> void:
 	_http = http
@@ -59,6 +60,21 @@ func deliverRewards(user_id: String, keys: Array) -> Dictionary:
 func getCurrentAchievements() -> Dictionary:
 	_syncScope()
 	return _current.duplicate(true) if _hasSession() else {}
+
+## Steam API names of the unlocked achievements in the cached state, for the
+## backfill after linking Steam to an older account: set each with Steamworks,
+## then store the stats. Call getAchievements() first. Empty without a cache.
+func getUnlockedSteamApiNames() -> Array[String]:
+	var names: Array[String] = []
+	var snapshot: Dictionary = getCurrentAchievements()
+	if snapshot.is_empty(): return names
+	var byKey: Dictionary = {}
+	for definition: Dictionary in snapshot.definitions:
+		byKey[definition.key] = definition.steamApiName
+	for progress: Dictionary in snapshot.progress:
+		var name: Variant = byKey.get(progress.key)
+		if name is String and not names.has(name): names.append(name)
+	return names
 
 func getLastErrorCode() -> String:
 	return _lastErrorCode
@@ -147,13 +163,15 @@ func _consume(raw: Variant, user_id: String, route: String, body: Dictionary, se
 			if typeof(raw.get("replayed")) != TYPE_BOOL or not raw.get("newlyUnlocked") is Array:
 				return _fail("INVALID_RESPONSE")
 			if raw.newlyUnlocked != ([] if raw.replayed else [body.key]): return _fail("INVALID_RESPONSE")
+			var steam_names: Variant = newlyUnlockedSteamApiNames(raw)
+			if steam_names == null: return _fail("INVALID_RESPONSE")
 			var unlocked: bool = false
 			for progress: Dictionary in snapshot.progress:
 				if progress.key == body.key:
 					if compact_result and not raw.replayed and progress.rewardState != "complete": return _fail("INVALID_RESPONSE")
 					unlocked = true
 			if not unlocked: return _fail("INVALID_RESPONSE")
-			data = {"achievements": snapshot, "newlyUnlocked": raw.newlyUnlocked.duplicate(), "replayed": raw.replayed, "deliveryResults": outcomes}
+			data = {"achievements": snapshot, "newlyUnlocked": raw.newlyUnlocked.duplicate(), "newlyUnlockedSteamApiNames": steam_names, "replayed": raw.replayed, "deliveryResults": outcomes}
 		else:
 			data = {"achievements": snapshot, "results": outcomes}
 	_current = snapshot.duplicate(true)
@@ -221,7 +239,10 @@ func _definition(raw: Variant) -> Dictionary:
 	if not raw.get("rewards") is Dictionary: return {}
 	var rewards: Variant = _amounts(raw.rewards.get("values"))
 	if rewards == null: return {}
-	return {"key": raw.key, "name": raw.name, "description": raw.description, "imageUrl": image, "hidden": raw.hidden, "active": raw.active, "mode": raw.mode, "condition": condition, "rewards": {"values": rewards}}
+	# Servers before Steam Integration omit the field: null means no Steam achievement.
+	var steam: Variant = raw.get("steamApiName")
+	if steam != null and not _isSteamApiName(steam): return {}
+	return {"key": raw.key, "name": raw.name, "description": raw.description, "imageUrl": image, "hidden": raw.hidden, "active": raw.active, "mode": raw.mode, "condition": condition, "rewards": {"values": rewards}, "steamApiName": steam}
 
 func _amounts(raw: Variant) -> Variant:
 	if not raw is Array or raw.size() > 8: return null
@@ -276,6 +297,23 @@ func _statisticsStarted() -> void:
 	if _values != null: _values.clearCache()
 
 func _validKey(value: Variant) -> bool: return value is String and _key.search(value) != null
+
+## `newlyUnlockedSteamApiNames` of an unlock or statistic response: the Steam API names
+## of the newly unlocked achievements that have one, for the game's Steam call. Servers
+## before Steam Integration omit the field, which reads as empty. Returns null when malformed.
+static func newlyUnlockedSteamApiNames(response: Dictionary) -> Variant:
+	var names: Array[String] = []
+	var raw: Variant = response.get("newlyUnlockedSteamApiNames")
+	if raw == null: return names
+	var newly: Variant = response.get("newlyUnlocked")
+	if not raw is Array or raw.size() > (newly.size() if newly is Array else 0): return null
+	for name: Variant in raw:
+		if not _isSteamApiName(name): return null
+		names.append(name)
+	return names
+
+static func _isSteamApiName(value: Variant) -> bool: return value is String and _steamApiName.search(value) != null
+
 func _nonnegative(value: Variant) -> bool: return HorizonPlayerValues._safeNumber(value) and value >= 0
 func _time(value: Variant) -> bool: return value is String and HorizonPlayerValues._timeMillis(value) >= 0
 
