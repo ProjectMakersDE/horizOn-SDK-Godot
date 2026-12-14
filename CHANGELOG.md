@@ -1,3 +1,16 @@
+# [1.16.0](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/compare/v1.15.0...v1.16.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **docs:** call the Steam feature Steam Integration ([a9f6102](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/commit/a9f61022dfd359f1dfd0485f5aee30e404fced12))
+* **steam:** keep the player's identity across links and player changes (TASK-1200) ([3b1d993](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/commit/3b1d99311b30ce2cfffe5d479ed10d2a413954f0))
+
+
+### Features
+
+* **steam:** Steam sign in, link, friend match and achievement Steam names (TASK-1200) ([11fcc2c](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/commit/11fcc2c9ef5151fc4b014e255ed581dacd729702))
+
 # [1.15.0](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/compare/v1.14.0...v1.15.0) (2026-12-01)
 
 
