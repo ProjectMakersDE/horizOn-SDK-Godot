@@ -23,7 +23,10 @@ RANK_PREVIOUS = {"position": 2, "username": "Me", "score": 70, "period": PREVIOU
 TIERS = [{"from": 1, "to": 1, "values": [{"key": "coins", "amount": 500}]},
          {"from": 2, "to": 10, "values": [{"key": "coins", "amount": 100}]}]
 BOARDS = {"totalElements": 2, "boards": [
-    {"key": "weekly", "name": "Weekly", "period": {
+    {"key": "weekly", "name": "Weekly", "scoreMode": "SUM", "validatedOnly": True,
+     "previousResult": {"startValue": 501, "total": 501, "participants": 2, "highest": 300, "average": 250.5,
+                        "goalAt": "2026-11-25T00:00:00Z", "durationSeconds": 604800, "elapsedSeconds": 172800,
+                        "nextValue": 0}, "period": {
         "type": "WEEKLY", "weekday": 1, "hour": 0, "current": CURRENT, "previous": PREVIOUS_FINAL,
         "rewards": TIERS, "previousRewards": TIERS, "nextRewards": [], "tieRule": "SHARED_RANK"}},
     {"key": "all-time", "name": "All time", "validatedOnly": True}]}
@@ -38,6 +41,11 @@ REPLAY_VALUES = copy.deepcopy(VALUES)
 REPLAY_VALUES["operationWindow"]["serverTime"] = "2026-11-24T08:00:05Z"
 CLAIM_PATH = ROOT + "/weekly/reward/claim"
 CLAIM_BODY = {"userId": USER}
+BONUS = {k: v for k, v in AVAILABLE.items() if k != "rank"}
+BONUS_CLAIMED = {k: v for k, v in CLAIMED.items() if k != "rank"}
+BONUS_VALUES = copy.deepcopy(REPLAY_VALUES)
+BONUS_VALUES["revision"] = 8
+BONUS_VALUES["values"][0]["balance"] = 250
 
 
 def coded(status, error, code):
@@ -56,6 +64,10 @@ EXPECTED = [
     ("GET", ROOT + "/weekly/reward", {"userId": [USER]}, None, True, 200, AVAILABLE, None),
     ("POST", CLAIM_PATH, {}, CLAIM_BODY, True, 200, {"reward": CLAIMED, "alreadyClaimed": False, "playerValues": VALUES}, None),
     ("POST", CLAIM_PATH, {}, CLAIM_BODY, True, 200, {"reward": CLAIMED, "alreadyClaimed": True, "playerValues": REPLAY_VALUES}, None),
+    ("GET", ROOT + "/weekly/reward", {"userId": [USER], "community": ["true"]}, None, True, 200, BONUS, None),
+    *[("POST", CLAIM_PATH, {"community": ["true"]}, CLAIM_BODY, True, 200,
+       {"reward": BONUS_CLAIMED, "alreadyClaimed": repeat, "playerValues": BONUS_VALUES}, None)
+      for repeat in (False, True)],
     ("POST", CLAIM_PATH, {}, CLAIM_BODY, True, 404, coded(404, "Not Found", "NO_REWARD"), None),
     ("POST", CLAIM_PATH, {}, CLAIM_BODY, True, 409, coded(409, "Conflict", "REWARD_NOT_FINAL"), None),
     ("POST", CLAIM_PATH, {}, CLAIM_BODY, True, 409, coded(409, "Conflict", "REWARD_CONFLICT"), None),

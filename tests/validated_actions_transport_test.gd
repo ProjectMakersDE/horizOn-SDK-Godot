@@ -66,6 +66,9 @@ func _run() -> void:
 	if result["rank"] != 17 or result["bestScore"] != 21000 or result["durationSeconds"] != 734 or result["isNewHighScore"]:
 		_fail("submitValidated must map the result fields")
 		return
+	if result.contribution != 0 or result.replayed or not result.objectChange.is_empty():
+		_fail("legacy runs must not show a contribution or replay")
+		return
 	if result["sus"] != false:
 		_fail("a submit result without sus must read sus as false")
 		return
@@ -398,6 +401,23 @@ func _run() -> void:
 	validated.default_run_context = {}
 	if not too_large.is_empty() or validated.getLastErrorCode() != "INITIAL_STATE_TOO_LARGE" or validated.hasActiveRun():
 		_fail("a 413 INITIAL_STATE_TOO_LARGE must fail the start with that code")
+		return
+
+	# Retry the exact same hit across settlement and write conflicts.
+	await validated.startRun("weekly")
+	for code: String in [HorizonValidatedActions.ERROR_SETTLEMENT_PENDING, HorizonValidatedActions.ERROR_PERIOD_CONFLICT]:
+		if not (await validated.submitValidated(250, input_log)).is_empty() or validated.getLastErrorCode() != code or not validated.hasActiveRun():
+			_fail("a temporary period conflict must retain the ticket")
+			return
+	var hit := await validated.submitValidated(250, input_log)
+	if hit.is_empty() or hit.contribution != 40 or hit.bestScore != 290 or not hit.replayed or validated.hasActiveRun() \
+			or hit.objectChange != {"amount": 40, "value": 0, "revision": 9007199254740991, "reached": true}:
+		_fail("final hit receipt did not preserve credited amount, target and total")
+		return
+	await validated.startRun("weekly")
+	if not (await validated.submitValidated(250, input_log)).is_empty() or validated.hasActiveRun() \
+			or validated.getLastErrorCode() != HorizonValidatedActions.ERROR_CONTRIBUTION_LIMIT:
+		_fail("a final contribution refusal must end the run")
 		return
 
 	# Player changes drop the run: sign-out, and sign-in of another player.
