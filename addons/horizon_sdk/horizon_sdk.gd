@@ -17,7 +17,7 @@
 extends Node
 
 ## SDK Version
-const VERSION := "1.16.0"
+const VERSION := "1.17.0"
 
 ## Identity for Steam Web API tickets passed to Horizon.auth.signInSteam() and linkSteam():
 ## Steam.getAuthTicketForWebApi(Horizon.STEAM_TICKET_IDENTITY)

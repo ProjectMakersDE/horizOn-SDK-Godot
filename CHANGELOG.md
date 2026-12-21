@@ -1,3 +1,10 @@
+# [1.17.0](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/compare/v1.16.0...v1.17.0) (2026-12-21)
+
+
+### Features
+
+* **leaderboards:** expose validated contributions and community rewards (TASK-1307 to TASK-1309) ([7de449e](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/commit/7de449e4b9dd704c67332aa55862acfb6b0f49a9))
+
 # [1.16.0](https://github.com/ProjectMakersDE/horizOn-SDK-Godot/compare/v1.15.0...v1.16.0) (2026-12-14)
 
 
