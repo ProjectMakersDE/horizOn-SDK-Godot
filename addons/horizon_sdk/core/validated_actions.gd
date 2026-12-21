@@ -122,6 +122,15 @@ const ERROR_EVIDENCE_HASH_MISMATCH := "EVIDENCE_HASH_MISMATCH"
 ## 409 on submit: the standings of the run's period are already final. The
 ## run is over (cleared); a retry cannot succeed.
 const ERROR_PERIOD_CLOSED := "PERIOD_CLOSED"
+## Retry the same ticket following these temporary 409 responses.
+const ERROR_SETTLEMENT_PENDING := "SETTLEMENT_PENDING"
+const ERROR_PERIOD_CONFLICT := "PERIOD_CONFLICT"
+## Final contribution rejections (422).
+const ERROR_CONTRIBUTION_LIMIT := "CONTRIBUTION_LIMIT"
+const ERROR_INVALID_CONTRIBUTION := "INVALID_CONTRIBUTION"
+const ERROR_OBJECT_LIMIT_REACHED := "OBJECT_LIMIT_REACHED"
+const ERROR_INVALID_OBJECT_TARGET := "INVALID_OBJECT_TARGET"
+const ERROR_SCORE_BOUND_REQUIRED := "SCORE_BOUND_REQUIRED"
 
 ## Server error codes of the run start context (TASK-911), the run is not started
 ## 400: `context.initialState` is not standard base64 (final)
@@ -297,7 +306,7 @@ func _retireMatchRun(user_id: String, match_id: String, final_revision: int, gen
 
 ## Submit the result of the current run. Hashes the input log (SHA-256)
 ## and sends POST /api/v1/app/validated-actions/submit with the current ticket.
-## @param score Score of the run (ignored by the server for a run without board)
+## @param score Score for this run, including score-based object changes without a board.
 ## @param input_log Raw input log bytes of the run
 ## @param stage Stage key for stage rules, "" for none
 ## @param leaderboard_key Target board, "" to use the ticket's board
@@ -305,7 +314,8 @@ func _retireMatchRun(user_id: String, match_id: String, final_revision: int, gen
 ##        amounts credit a server-owned value, negative amounts spend it.
 ##        Send it only when the rules define values (UNKNOWN_VALUE_KEY otherwise).
 ## @return The result (accepted, runId, leaderboardKey, score, bestScore,
-##         isNewHighScore, rank, durationSeconds, state, evidence, sus), or {} on failure.
+##         isNewHighScore, rank, durationSeconds, state, evidence, sus,
+##         contribution, objectChange, replayed), or {} on failure.
 ##         `sus` [TASK-911] is true when the accepted run crossed a soft
 ##         threshold: the score counts, the server keeps the run for a review
 ##         and requests its log through `evidence` (uploaded like a top N record).
@@ -320,7 +330,7 @@ func submitValidated(score: int, input_log: PackedByteArray, stage: String = "",
 
 
 ## Submit the result of the current run with a ready SHA-256 hash of the input log.
-## @param score Score of the run (ignored by the server for a run without board)
+## @param score Score for this run, including score-based object changes without a board.
 ## @param input_log_hash SHA-256 of the input log, 64 hex characters
 ## @param stage Stage key for stage rules, "" for none
 ## @param leaderboard_key Target board, "" to use the ticket's board

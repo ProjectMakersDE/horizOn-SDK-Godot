@@ -7,7 +7,7 @@
 ## optional period ("current" or "previous"), getLastPeriod() holds the
 ## period window of the last read, listBoards() carries each board's
 ## `period` info, and getReward() / claimReward() read and claim the
-## server-owned rank reward of the previous period.
+## rank reward or the independent contributor bonus of the previous period.
 ## ============================================================
 class_name HorizonLeaderboard
 extends RefCounted
@@ -357,6 +357,8 @@ func _fromCache(cache_key: String) -> Array[HorizonLeaderboardEntry]:
 ## schedule, else normalized by normalizeBoardPeriod(): type, weekday,
 ## monthDay, hour, current, previous (with finalAt, standingsFinal), rewards,
 ## previousRewards, nextRewards and tieRule.
+## scoreMode defaults to BEST. On SUM boards submit only the current run.
+## previousResult holds settled progress, or {} before settlement.
 ## @return Array of board dictionaries, or empty array if failed
 func listBoards() -> Array[Dictionary]:
 	var response := await _http.getAsync("/api/v1/app/leaderboards")
@@ -369,6 +371,9 @@ func listBoards() -> Array[Dictionary]:
 				var validated_only: Variant = board.get("validatedOnly")
 				board["validatedOnly"] = validated_only if validated_only is bool else false
 				board["period"] = normalizeBoardPeriod(board.get("period"))
+				if not board.get("scoreMode") is String or board.scoreMode.is_empty():
+					board["scoreMode"] = "BEST"
+				board["previousResult"] = _periodResult(board.get("previousResult"))
 				boards.append(board)
 
 		_logger.info("Loaded %d leaderboard boards" % boards.size())
@@ -379,22 +384,39 @@ func listBoards() -> Array[Dictionary]:
 	return []
 
 
-## ===== RANK REWARDS (TASK-1168) =====
+## Godot decodes JSON numbers as floats. Keep the fractional average and nullable next value.
+static func _periodResult(raw: Variant) -> Dictionary:
+	if not raw is Dictionary:
+		return {}
+	var result := {}
+	for key: String in ["startValue", "total", "participants", "highest", "durationSeconds", "elapsedSeconds", "nextValue"]:
+		result[key] = _optInt(raw.get(key))
+	var average: Variant = raw.get("average")
+	result["average"] = float(average) if average is float or average is int else 0.0
+	result["goalAt"] = _optString(raw.get("goalAt"))
+	result["error"] = _optString(raw.get("error"))
+	return result
+
+
+## ===== PREVIOUS PERIOD REWARDS =====
 
 ## Reward of the previous period for the signed-in player. Needs a player
 ## session (Authorization: Bearer).
 ## @param board_key Board key of a board with a period
+## @param community Select the contributor bonus even if the player has no rank.
 ## @return {"success", "data", "errorCode", "error"}; `data` is the status:
 ##         status (NONE, PENDING, AVAILABLE, CLAIMED), rank (0 when none),
 ##         values ([{key, amount}]), finalAt (PENDING: when the standings
 ##         become final), claimableUntil (AVAILABLE), claimedAt (CLAIMED) and
 ##         period ({start, end, finalAt, standingsFinal} or {}). Absent times are null.
-func getReward(board_key: String) -> Dictionary:
+func getReward(board_key: String, community: bool = false) -> Dictionary:
 	var precheck := _rewardPrecheck(board_key)
 	if not precheck.is_empty():
 		return _failReward(precheck, "")
 	var user_id := _auth.getCurrentUser().userId
 	var endpoint := "%s?userId=%s" % [_buildEndpoint(board_key, "reward"), user_id.uri_encode()]
+	if community:
+		endpoint += "&community=true"
 	var response := await _http.getAsync(endpoint, true)
 	if not response.isSuccess:
 		return _failReward(_errorCodeOf(response), response.error)
@@ -414,18 +436,22 @@ func getReward(board_key: String) -> Dictionary:
 ## Failures: NO_REWARD (404), REWARD_NOT_FINAL (409), REWARD_CONFLICT (409),
 ## API_RATE_LIMITED (429, after the HTTP client's own retries).
 ## @param board_key Board key of a board with a period
+## @param community Select the contributor bonus even if the player has no rank.
 ## @return {"success", "data", "errorCode", "error"}; `data` holds reward
 ##         (the status, see getReward()), alreadyClaimed and playerValues (the
 ##         complete player values after the claim; Horizon.playerValues adopts it)
 ##         and playerValuesApplied. The claim succeeded whenever success is true.
 ##         playerValuesApplied false means the local player values changed in
 ##         flight (other user, newer state) and were not updated: reload them.
-func claimReward(board_key: String) -> Dictionary:
+func claimReward(board_key: String, community: bool = false) -> Dictionary:
 	var precheck := _rewardPrecheck(board_key)
 	if not precheck.is_empty():
 		return _failReward(precheck, "")
 	var user_id := _auth.getCurrentUser().userId
-	var response := await _http.postAsync(_buildEndpoint(board_key, "reward/claim"), {"userId": user_id}, true)
+	var endpoint := _buildEndpoint(board_key, "reward/claim")
+	if community:
+		endpoint += "?community=true"
+	var response := await _http.postAsync(endpoint, {"userId": user_id}, true)
 	if not response.isSuccess:
 		return _failReward(_errorCodeOf(response), response.error)
 	var raw: Variant = response.data

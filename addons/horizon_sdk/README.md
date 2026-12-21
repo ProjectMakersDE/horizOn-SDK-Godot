@@ -219,6 +219,31 @@ if reward.success and reward.data.status == HorizonLeaderboard.REWARD_AVAILABLE:
 
 `getRank()` and `getAround()` take the same `period` argument; `PERIOD_CURRENT` sends no parameter. The reward calls need a signed-in player and send the player session (`Authorization: Bearer`). The server decides rank and amounts, the client sends only the player. A repeat claim returns `alreadyClaimed: true` and credits nothing, so a retry is safe. The claim result carries the complete `playerValues`, which `Horizon.playerValues` adopts, and `playerValuesApplied`. A successful result always means the reward is credited; `playerValuesApplied: false` means the local player values changed while the claim was in flight and were left alone, so reload them. Error codes: `NO_REWARD` (`404`), `REWARD_NOT_FINAL` (`409`, standings not final yet), `REWARD_CONFLICT` (`409`, parallel claim), `API_RATE_LIMITED` (`429`), local `SESSION_REQUIRED`, `BOARD_KEY_REQUIRED`, `INVALID_PERIOD`. Signals: `reward_loaded`, `reward_claimed`, `reward_failed(error, code)`. Unclaimed rewards expire when the following period ends. A validated run on a board whose period standings are already final fails with `PERIOD_CLOSED` (`409`, the run is cleared).
 
+#### Validated contributions and community rewards
+
+`listBoards()` reports `scoreMode` (default `BEST`) and `previousResult` (empty until settlement).
+For a weekly or monthly `SUM` board, call `startRun("weekly")` before play and pass only this run's
+score to `submitValidated`. The server returns the credited `contribution`, your updated
+`bestScore` and, for a linked goal, `objectChange` with `amount`, `value`, `revision` and `reached`.
+The same change can come from an action without a board. An empty dictionary means no change.
+If the response is lost, retry the same ticket with identical input before expiry. A receipt
+with `replayed` confirms the original credit. Refresh balances instead of adding it again.
+
+During the next period, pass `true` to both calls to select the contributor bonus.
+A player outside the top list can qualify. Omitting the flag keeps the rank reward.
+
+```gdscript
+var bonus := await Horizon.leaderboard.getReward("weekly", true)
+if bonus.success and bonus.data.status == HorizonLeaderboard.REWARD_AVAILABLE:
+    var claim := await Horizon.leaderboard.claimReward("weekly", true)
+    if claim.success:
+        print(claim.data.reward.values)
+```
+
+Retry the original hit after `SETTLEMENT_PENDING` or `PERIOD_CONFLICT` (409).
+The server ends the run on `CONTRIBUTION_LIMIT`, `INVALID_CONTRIBUTION`, `OBJECT_LIMIT_REACHED`,
+`INVALID_OBJECT_TARGET` or `SCORE_BOUND_REQUIRED` (422).
+
 ### Cloud Saves (Horizon.cloudSave)
 
 Sign in before saving or loading. JSON and binary requests carry the player session.

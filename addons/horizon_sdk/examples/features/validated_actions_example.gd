@@ -84,6 +84,10 @@ func _ready() -> void:
 		return
 	print("Run accepted: score %d, best %d, rank %d, new high score: %s, sus: %s" % [
 		result["score"], result["bestScore"], result["rank"], result["isNewHighScore"], result["sus"]])
+	if result.contribution > 0:
+		print("Credited %d, replay %s" % [result.contribution, result.replayed])
+	if not result.objectChange.is_empty():
+		print("Shared value %d at revision %d" % [result.objectChange.value, result.objectChange.revision])
 	if result["sus"]:
 		# The run counts, but it crossed a soft threshold of your rules. The server
 		# keeps it with its start context for a review and requests the input log
