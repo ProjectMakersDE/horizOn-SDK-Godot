@@ -13,6 +13,9 @@
 ## ============================================================
 extends Node
 
+## Enable to read and claim the contributor bonus instead of the rank reward.
+@export var community_reward: bool = false
+
 
 func _ready() -> void:
 	var horizon := get_node_or_null("/root/Horizon")
@@ -67,10 +70,11 @@ func _ready() -> void:
 		for entry in last_week:
 			print("  last period #%d  %s  %d" % [entry.position, entry.username, entry.score])
 		# The server decides rank and amounts; the client only asks and claims.
-		var reward: Dictionary = await horizon.leaderboard.getReward(board_key)
+		var reward: Dictionary = await horizon.leaderboard.getReward(board_key, community_reward)
 		if reward.success and reward.data.status == HorizonLeaderboard.REWARD_AVAILABLE:
-			var claim: Dictionary = await horizon.leaderboard.claimReward(board_key)
+			var claim: Dictionary = await horizon.leaderboard.claimReward(board_key, community_reward)
 			if claim.success:
-				print("  Reward for rank #%d claimed: %s" % [claim.data.reward.rank, claim.data.reward.values])
+				var kind := "Community" if community_reward else "Rank #%d" % claim.data.reward.rank
+				print("  %s reward claimed: %s" % [kind, claim.data.reward.values])
 			else:
 				print("  Claim failed [%s], retry: %s" % [claim.errorCode, HorizonLeaderboard.isRewardRetryable(claim.errorCode)])

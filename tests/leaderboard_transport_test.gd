@@ -65,6 +65,13 @@ func _run() -> void:
 	var boards := await leaderboard.listBoards()
 	if boards.size() != 2:
 		_fail("Board list must load"); return
+	var settled: Dictionary = boards[0].previousResult
+	if boards[0].scoreMode != "SUM" or settled.total != 501 or typeof(settled.total) != TYPE_INT \
+			or settled.average != 250.5 or settled.participants != 2 or settled.highest != 300 \
+			or settled.elapsedSeconds != 172800 or settled.nextValue != 0 or settled.error != null:
+		_fail("Missing settlement fields: %s" % settled); return
+	if boards[1].scoreMode != "BEST" or not boards[1].previousResult.is_empty():
+		_fail("An older board must retain BEST without settlement"); return
 	var period: Dictionary = boards[0].period
 	if period.type != "WEEKLY" or period.weekday != 1 or typeof(period.weekday) != TYPE_INT or period.monthDay != null or period.hour != 0 \
 			or period.current.end != "2026-11-30T00:00:00Z" or not period.previous.standingsFinal or period.previous.finalAt != "2026-11-23T01:00:00Z" \
@@ -90,6 +97,14 @@ func _run() -> void:
 	claim = await leaderboard.claimReward("weekly")
 	if not claim.success or not claim.data.alreadyClaimed or values.getCurrentState().values[0].balance != 150:
 		_fail("A repeat claim must report alreadyClaimed and credit nothing locally"); return
+	status = await leaderboard.getReward("weekly", true)
+	if not status.success or status.data.status != HorizonLeaderboard.REWARD_AVAILABLE or status.data.rank != 0:
+		_fail("The community bonus needs no rank"); return
+	for repeat_claim: bool in [false, true]:
+		claim = await leaderboard.claimReward("weekly", true)
+		if not claim.success or claim.data.alreadyClaimed != repeat_claim or claim.data.reward.rank != 0 \
+				or values.getCurrentState().revision != 8 or values.getCurrentState().values[0].balance != 250:
+			_fail("A separate community claim must adopt balances once"); return
 	for expected: Array in [[HorizonLeaderboard.ERROR_NO_REWARD, false], [HorizonLeaderboard.ERROR_REWARD_NOT_FINAL, false], [HorizonLeaderboard.ERROR_REWARD_CONFLICT, true], ["API_RATE_LIMITED", true]]:
 		claim = await leaderboard.claimReward("weekly")
 		if claim.success or claim.errorCode != expected[0] or leaderboard.getLastErrorCode() != expected[0] or HorizonLeaderboard.isRewardRetryable(claim.errorCode) != expected[1]:
@@ -97,6 +112,8 @@ func _run() -> void:
 	if (await leaderboard.claimReward("")).errorCode != HorizonLeaderboard.ERROR_BOARD_KEY_REQUIRED:
 		_fail("A claim without board key must fail locally"); return
 	auth._currentUser.clear()
+	if (await leaderboard.claimReward("weekly", true)).errorCode != HorizonLeaderboard.ERROR_SESSION_REQUIRED:
+		_fail("No community claim without a session"); return
 	if (await leaderboard.getReward("weekly")).errorCode != HorizonLeaderboard.ERROR_SESSION_REQUIRED \
 			or (await leaderboard.claimReward("weekly")).errorCode != HorizonLeaderboard.ERROR_SESSION_REQUIRED:
 		_fail("Reward calls must fail locally without a session"); return

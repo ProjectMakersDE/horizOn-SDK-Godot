@@ -20,10 +20,10 @@ var runId: String = ""
 ## Board written to ("" for a run without board)
 var leaderboardKey: String = ""
 
-## Submitted score (0 for a run without board)
+## Submitted score (also used by a standalone object effect)
 var score: int = 0
 
-## Player's best score on the board after the write (0 without board)
+## Player's updated score (period total for SUM, 0 without board)
 var bestScore: int = 0
 
 ## True if this run set a new personal best
@@ -47,6 +47,15 @@ var evidence: HorizonValidatedEvidenceRequest = HorizonValidatedEvidenceRequest.
 ## reasons stay on the server. False when absent (older servers).
 var sus: bool = false
 
+## Effective amount credited by this action after applying any target bounds.
+var contribution: int = 0
+
+## Protected number after this action, or {} for a run without an object change.
+var objectChange: Dictionary = {}
+
+## True when the server returned a prior receipt for this ticket.
+var replayed: bool = false
+
 
 ## Create a result from the JSON response.
 ## Null safe: null strings become "", null numbers 0, null `state`
@@ -67,6 +76,18 @@ static func fromDict(data: Variant) -> HorizonValidatedSubmitResult:
 	result.leaderboardKey = boardValue if boardValue is String else ""
 	result.score = _int(data.get("score"))
 	result.bestScore = _int(data.get("bestScore"))
+	result.contribution = _int(data.get("contribution"))
+	var replay: Variant = data.get("replayed")
+	result.replayed = replay if replay is bool else false
+	var change: Variant = data.get("objectChange")
+	if change is Dictionary:
+		var amount := _int(change.get("amount"))
+		var revision := _int(change.get("revision"))
+		if amount > 0 and revision > 0:
+			result.objectChange = {
+				"amount": amount, "revision": revision, "value": _int(change.get("value")),
+				"reached": change.get("reached") is bool and change.reached,
+			}
 	result.isNewHighScore = highScoreValue if highScoreValue is bool else false
 	result.rank = _int(data.get("rank"))
 	result.durationSeconds = _int(data.get("durationSeconds"))
@@ -86,6 +107,9 @@ func toDict() -> Dictionary:
 		"leaderboardKey": leaderboardKey,
 		"score": score,
 		"bestScore": bestScore,
+		"contribution": contribution,
+		"objectChange": objectChange.duplicate(),
+		"replayed": replayed,
 		"isNewHighScore": isNewHighScore,
 		"rank": rank,
 		"durationSeconds": durationSeconds,

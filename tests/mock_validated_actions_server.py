@@ -41,6 +41,8 @@ Expects exactly these requests, in this order, then no further request:
 37. POST /api/v1/app/validated-actions/submit  (answered 200 with sus and evidence.required)
 38. PUT  /api/v1/app/validated-actions/runs/run-11/evidence (automatic upload of the sus run, answered 200)
 39. POST /api/v1/app/validated-actions/runs    (context from default_run_context, answered 413 INITIAL_STATE_TOO_LARGE)
+40-43. Start a SUM run, retain the ticket across two 409s and replay a bounded hit.
+44-45. Start another run and end it on the 422 contribution limit.
 Every request carries X-API-Key; all but the board list carry the player's Bearer session.
 """
 import json
@@ -115,6 +117,7 @@ def error_body(status, error, code, message, path, run_id=None):
 
 
 # (method, path, needs session, expected JSON body or None, status, extra headers, response body)
+HIT = {"userId": USER_ID, "ticket": "ticket-sum", "inputLogHash": LOG_HASH, "score": 250}
 EXPECTED = [
     (
         "POST", RUNS_PATH, True,
@@ -393,6 +396,18 @@ EXPECTED = [
         error_body(413, "Payload Too Large", "INITIAL_STATE_TOO_LARGE",
                    "initialState is larger than allowed", RUNS_PATH),
     ),
+    ("POST", RUNS_PATH, True, {"userId": USER_ID, "leaderboardKey": "weekly"},
+     200, {}, run_body("sum", "ticket-sum", 42, "weekly")),
+    *[("POST", SUBMIT_PATH, True, HIT, 409, {}, error_body(409, "Conflict", code, code, SUBMIT_PATH))
+      for code in ("SETTLEMENT_PENDING", "PERIOD_CONFLICT")],
+    ("POST", SUBMIT_PATH, True, HIT, 200, {},
+     {"accepted": True, "runId": "sum", "leaderboardKey": "weekly", "score": 250,
+      "bestScore": 290, "rank": 3, "contribution": 40, "replayed": True,
+      "objectChange": {"amount": 40, "value": 0, "revision": MAX_SAFE_INT, "reached": True}}),
+    ("POST", RUNS_PATH, True, {"userId": USER_ID, "leaderboardKey": "weekly"},
+     200, {}, run_body("limit", "ticket-limit", 43, "weekly")),
+    ("POST", SUBMIT_PATH, True, dict(HIT, ticket="ticket-limit"), 422, {},
+     error_body(422, "Unprocessable Entity", "CONTRIBUTION_LIMIT", "limit", SUBMIT_PATH)),
 ]
 
 
